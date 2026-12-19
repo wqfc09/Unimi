@@ -26,16 +26,16 @@ func applyLinuxConfinement(view role.View) error {
 func applyLinuxLandlock(view role.View) error {
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	if errno != 0 {
-		return fmt.Errorf("Landlock required: %w", errno)
+		return fmt.Errorf("require Landlock: %w", errno)
 	}
 	// ABI 2 引入跨目录重命名，ABI 3 引入 truncate；缺少这些能力就拒绝执行。
 	if abi < 3 {
-		return fmt.Errorf("Landlock ABI >= 3 required, got %d", abi)
+		return fmt.Errorf("require Landlock ABI >= 3, got %d", abi)
 	}
 	access := uint64(linuxLandlockRead | linuxLandlockWrite)
 	fd, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&access)), unsafe.Sizeof(access), 0)
 	if errno != 0 {
-		return fmt.Errorf("Landlock create ruleset: %w", errno)
+		return fmt.Errorf("create Landlock ruleset: %w", errno)
 	}
 	defer unix.Close(int(fd))
 	for _, layer := range []struct {
@@ -48,12 +48,12 @@ func applyLinuxLandlock(view role.View) error {
 		for _, path := range layer.paths {
 			parent, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
 			if err != nil {
-				return fmt.Errorf("Landlock open rule %s: %w", path, err)
+				return fmt.Errorf("open Landlock rule %s: %w", path, err)
 			}
 			var stat unix.Stat_t
 			if err := unix.Fstat(parent, &stat); err != nil {
 				unix.Close(parent)
-				return fmt.Errorf("Landlock inspect rule %s: %w", path, err)
+				return fmt.Errorf("inspect Landlock rule %s: %w", path, err)
 			}
 			allowed := layer.access
 			if stat.Mode&unix.S_IFMT != unix.S_IFDIR {
@@ -63,13 +63,13 @@ func applyLinuxLandlock(view role.View) error {
 			_, _, errno = unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, fd, unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&attr)), 0, 0, 0)
 			unix.Close(parent)
 			if errno != 0 {
-				return fmt.Errorf("Landlock add rule %s: %w", path, errno)
+				return fmt.Errorf("add Landlock rule %s: %w", path, errno)
 			}
 		}
 	}
 	_, _, errno = unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, fd, 0, 0)
 	if errno != 0 {
-		return fmt.Errorf("Landlock restrict thread: %w", errno)
+		return fmt.Errorf("restrict thread with Landlock: %w", errno)
 	}
 	return nil
 }
