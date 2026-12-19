@@ -62,8 +62,8 @@ func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, author
 		if viaOAuth {
 			toolMeta = mcp.Meta{"securitySchemes": []map[string]any{{"type": "oauth2", "scopes": []string{"mcp"}}}}
 		}
-		catalog := dispatcher.Call(ctx, op.Request{Name: "tools.search", Args: json.RawMessage(`{}`)})
-		server := mcp.NewServer(&mcp.Implementation{Name: "unimi", Version: "0.1.0-alpha-dev"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: false}}})
+		catalog := dispatcher.CallFromMCP(ctx, op.Request{Name: "tools.search", Args: json.RawMessage(`{}`)})
+		server := mcp.NewServer(&mcp.Implementation{Name: "unimi", Title: "Unimi", Description: "Workspace tasks and node status", Version: "0.1.0-alpha-dev"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: false}}})
 		if catalog.Err != nil {
 			return nil, catalog.Err
 		}
@@ -92,14 +92,14 @@ func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, author
 				if err != nil {
 					return mcpOperationResult(op.Result{Err: err}), nil
 				}
-				return mcpOperationResult(dispatcher.Call(ctx, op.Request{Name: description.Name, Args: args})), nil
+				return mcpOperationResult(dispatcher.CallFromMCP(ctx, op.Request{Name: description.Name, Args: args})), nil
 			})
 			// Keep the dotted alias during the MVP migration so existing MCP clients can
 			// finish a session while all new model-facing names use underscores.
 			if !viaOAuth && name != description.Name {
 				legacy := description
 				server.AddTool(&mcp.Tool{Name: legacy.Name, Description: legacy.Summary, InputSchema: legacy.InputSchema, Annotations: mcpAnnotations(legacy)}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-					return mcpOperationResult(dispatcher.Call(ctx, op.Request{Name: legacy.Name, Args: request.Params.Arguments})), nil
+					return mcpOperationResult(dispatcher.CallFromMCP(ctx, op.Request{Name: legacy.Name, Args: request.Params.Arguments})), nil
 				})
 			}
 		}
@@ -118,7 +118,7 @@ func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, author
 			if internal, ok := seenExternal[input.Name]; ok {
 				input.Name = internal
 			}
-			return mcpOperationResult(dispatcher.Call(ctx, input)), nil
+			return mcpOperationResult(dispatcher.CallFromMCP(ctx, input)), nil
 		})
 		return server, nil
 	}
@@ -171,7 +171,12 @@ func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, author
 			return
 		}
 		sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true, MaxRequestBodyBytes: 2 << 20})
-		sdk.ServeHTTP(w, r.WithContext(ctx))
+		// 入口已精确核对公开 Host 与 Origin。交给回环 SDK 时使用实际监听地址，OAuth 发现仍使用公开 URL。
+		r = r.WithContext(ctx)
+		if public != nil && r.Host == public.Host {
+			r.Host = authority
+		}
+		sdk.ServeHTTP(w, r)
 	}), nil
 }
 func externalToolSchema(description op.Description) map[string]any {

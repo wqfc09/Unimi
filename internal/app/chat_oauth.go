@@ -58,7 +58,7 @@ func (c *clientFace) chatResourceMetadata(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"resource": c.chatOAuth.resource, "authorization_servers": []string{c.chatOAuth.issuer},
+		"resource": c.chatOAuth.resource, "resource_name": "Unimi", "authorization_servers": []string{c.chatOAuth.issuer},
 		"scopes_supported": []string{"mcp", "offline_access"}, "bearer_methods_supported": []string{"header"},
 	})
 }

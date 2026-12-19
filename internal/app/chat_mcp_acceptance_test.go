@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -67,7 +69,11 @@ func TestChatMCPViaOAuthOverConfiguredClientFace(t *testing.T) {
 	t.Cleanup(transport.CloseIdleConnections)
 	edge := httptest.NewTLSServer(proxy)
 	t.Cleanup(edge.Close)
-	base := edge.URL
+	// TLS 证书覆盖 example.com，连接仍只到本机。公网域名与回环 Host 的 SDK 行为不同。
+	base := "https://unimi.example.com"
+	edge.Client().Transport.(*http.Transport).DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, edge.Listener.Addr().String())
+	}
 	clients := []chatAcceptanceClient{
 		{id: "chatgpt-test", label: "ChatGPT protocol test", redirect: base + "/test/callback/chatgpt", secret: chatRandom(t), version: "2026-07-28", resourceParameter: true},
 		{id: "gemini-test", label: "Gemini protocol test", redirect: base + "/test/callback/gemini", version: "2025-11-25"},
@@ -248,6 +254,15 @@ func TestChatMCPViaOAuthOverConfiguredClientFace(t *testing.T) {
 			"refresh_token": {token.Refresh}, "client_secret": {registered.Secret}})
 		requireChatToken(t, status, refreshed)
 		fixture.callSDK(t, current, refreshed.Access)
+		db, err := sql.Open("sqlite", filepath.Join(home, "state", "unimi.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var entry string
+		if err := db.QueryRow("SELECT entry FROM op_log WHERE name='hub.overview' ORDER BY rowid DESC LIMIT 1").Scan(&entry); err != nil || entry != "mcp" {
+			t.Fatalf("hub.overview 来源 = %q, %v", entry, err)
+		}
 	})
 }
 
@@ -484,7 +499,7 @@ func (f chatAcceptance) callSDK(t *testing.T, current chatAcceptanceClient, acce
 		t.Fatal("official MCP client initialize", err)
 	}
 	defer session.Close()
-	if initialized := session.InitializeResult(); initialized == nil || initialized.ProtocolVersion != current.version || initialized.Capabilities == nil || initialized.Capabilities.Tools == nil {
+	if initialized := session.InitializeResult(); initialized == nil || initialized.ServerInfo == nil || initialized.ServerInfo.Title != "Unimi" || initialized.ProtocolVersion != current.version || initialized.Capabilities == nil || initialized.Capabilities.Tools == nil {
 		t.Fatal("MCP initialize did not negotiate the requested version and tool capability")
 	}
 	tools, err := session.ListTools(ctx, nil)

@@ -173,7 +173,12 @@ func (d *Dispatcher) Unregister(plugin string) {
 
 // Call 执行统一流水线；长任务立即返回引用，由完成回调记录终态。
 func (d *Dispatcher) Call(ctx context.Context, req op.Request) op.Result {
-	return d.call(ctx, req, ids.NewOp(), obs.Context(ctx).Op, false)
+	return d.call(ctx, req, ids.NewOp(), obs.Context(ctx).Op, "cli")
+}
+
+// CallFromMCP 由已认证的 MCP 入口标记调用来源，沿用相同的授权与执行流程。
+func (d *Dispatcher) CallFromMCP(ctx context.Context, req op.Request) op.Result {
+	return d.call(ctx, req, ids.NewOp(), obs.Context(ctx).Op, "mcp")
 }
 
 // CallFromNode 保留已验签信封的操作编号；远端 parent 只记录调用关系，不授予内部操作权限。
@@ -182,7 +187,7 @@ func (d *Dispatcher) CallFromNode(ctx context.Context, id, parent ids.OpID, req 
 	if p := authz.Identity(ctx); p.ID == "" || p.ViaNode == "" {
 		return op.Result{Op: id, Err: errs.New(errs.PermissionDenied, "node_identity_required", "需要已认证的节点入口")}
 	}
-	return d.call(ctx, req, id, parent, true)
+	return d.call(ctx, req, id, parent, "node")
 }
 
 // nodeSyncOperation is the narrow allowlist for internal operations that a
@@ -198,7 +203,7 @@ func nodeSyncOperation(name string) bool {
 	}
 }
 
-func (d *Dispatcher) call(ctx context.Context, req op.Request, id, recordedParent ids.OpID, inbound bool) (result op.Result) {
+func (d *Dispatcher) call(ctx context.Context, req op.Request, id, recordedParent ids.OpID, entry string) (result op.Result) {
 	parent := obs.Context(ctx)
 	result.Op = id
 	d.mu.RLock()
@@ -212,7 +217,7 @@ func (d *Dispatcher) call(ctx context.Context, req op.Request, id, recordedParen
 	if versionSource != nil {
 		version = versionSource()
 	}
-	entry := "cli"
+	inbound := entry == "node"
 	principal := authz.Identity(ctx)
 	if principal.ViaNode != "" {
 		entry = "node"

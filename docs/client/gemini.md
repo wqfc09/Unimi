@@ -22,3 +22,17 @@
 5. 在同一浏览器中通过一次性登录链接登录测试节点，在 Gemini 填入完整的 HTTPS /mcp 地址，核对同意页并批准。首个验收请求可用 “Use Unimi hub_overview and report only the node ID.” 对照本机节点 ID 和实际调用记录。随后撤销该授权，确认原连接无法继续读取。不要分享登录链接、授权码或令牌。
 
 本地运行 `go test ./internal/app -run '^TestChatMCPViaOAuthOverConfiguredClientFace$' -count=1 -v`。测试以本地 HTTPS 反代访问真实节点，检查 Secure Cookie 与公开地址。Gemini_web 用虚构回调模拟[个人连接公开记录](https://github.com/BerriAI/litellm/issues/46640)中的六地址注册、授权码与刷新授权、表单客户端认证，并用刷新后的令牌发现和调用工具。该记录只作为测试输入，Google 可能调整字段。测试不会跟随 Google 回调。真实网页的首次登记、实际 scope、令牌刷新及工具可见性仍须线上确认。
+
+## Google 开发者工具与显示名称
+
+- 服务端在 MCP 握手中返回 `serverInfo.name = "unimi"` 和 `serverInfo.title = "Unimi"`。OAuth 资源元数据中的 `resource_name` 也为 `Unimi`。Google 的账号关联页面使用平台自己的应用名称，可能与服务标题不同。
+- 在 [Gemini Apps Developer Mode](https://developers.google.com/connected-apps/mcp/dev-mode/usage) 的保存窗口填写显示名称 Unimi，核对 Available actions 中的 `hub_overview`。在 Tool schemas 中可重新同步工具。使用个人自定义应用无需为此创建正式发布项目。
+- 若使用 [Connected Console](https://developers.google.com/connected-apps/gpc/perform-the-steps) 登记独立应用，在 App details 设置 Connected app name，并按控制台完成域名验证、工具同步和回调登记。正式登记与个人网页自定义连接是不同流程。
+
+## 如何定位连接故障
+
+[Google 的 MCP 集成规范](https://developers.google.com/connected-apps/mcp/server-optimization)要求使用单个 Streamable HTTP 入口。协议验收覆盖 2025-11-25。初始化 POST 返回 200，已初始化通知通常返回 202，工具列表 POST 返回 200。当前无状态服务对可选的 GET 事件流返回 405，Google 允许此响应。
+
+1. 外部 HTTPS 反代必须保留 Host。Unimi 在入口校验公网主机名与 Origin，通过后仅在交给本地 MCP SDK 时使用回环监听地址。设置 public_url 后须重启。
+2. 授权页面提交需要真实同源 Origin。反代不要覆盖授权表单的 Referrer-Policy。登记成功和用户授权是两个动作。完成后由返回页跳转至 Google。
+3. 能看到工具列表时，再发起一次只读工具调用。比对结果、节点 ID 和操作来源 `mcp`。仅有授权记录不足以证明用户已发起工具调用。

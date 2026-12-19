@@ -40,9 +40,7 @@ func TestSSHPasswordSocketRejectsDescriptorWithoutCLI(t *testing.T) {
 	if _, _, err := client.WriteMsgUnix([]byte{1}, unix.UnixRights(int(file.Fd())), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.CloseWrite(); err != nil {
-		t.Fatal(err)
-	}
+	// 非管道描述符在读取引用前即被拒绝。对端可能已关闭，无需再半关闭写端。
 	var reply sshSecretReply
 	if err := json.NewDecoder(client).Decode(&reply); err != nil || reply.Delivered || reply.Error == nil || reply.Error.Reason != "ssh_password_pipe_required" {
 		t.Fatalf("服务端错误接收普通 FD：%+v %v", reply, err)
