@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	osexec "os/exec"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -139,10 +140,20 @@ func stopGroup(group int, done <-chan struct{}, kill func(int, syscall.Signal) e
 	case <-timer.C:
 		return effectError(errs.UnknownOutcome, "process_exit_not_reaped", "等待主进程回收超时，请核对原命令")
 	}
+	// macOS 回收后台子进程时可能短暂返回 EPERM。只复查一次，不重发终止信号。
+	recheck := runtime.GOOS == "darwin"
 	for {
 		err := kill(-group, 0)
 		if errors.Is(err, syscall.ESRCH) {
 			return nil
+		}
+		if recheck && errors.Is(err, syscall.EPERM) {
+			recheck = false
+			select {
+			case <-time.After(10 * time.Millisecond):
+				continue
+			case <-timer.C:
+			}
 		}
 		if err != nil {
 			failure := effectError(errs.UnknownOutcome, "process_group_check_failed", "无法确认执行进程组已经消失")
