@@ -37,24 +37,21 @@
 2. 授权页面提交需要真实同源 Origin。反代不要覆盖授权表单的 Referrer-Policy。登记成功和用户授权是两个动作。完成后由返回页跳转至 Google。
 3. 能看到工具列表时，再发起一次只读工具调用。比对结果、节点 ID 和操作来源 `mcp`。仅有授权记录不足以证明用户已发起工具调用。
 
-## 给 Gemini 安装技能
+## 随连接提供技能
 
-先连接 Unimi，并在 Gemini 里确认 `hub_overview` 能返回当前节点编号。进入「自定义 → 技能 → 创建 → 上传」，每次选择下面一个目录内的 `SKILL.md`，或选择单独的 ZIP。每个 ZIP 必须把自己的 `SKILL.md` 放在根目录。技能只提供操作指导，不包含账号信息、脚本或新的权限。[Google 技能上传说明](https://support.google.com/gemini/answer/17094296?hl=en)
+Unimi 在原有 MCP 入口发布三份只读技能。兼容客户端连接时可直接发现并登记清单，按需获取正文，无需管理额外的下载地址。文件随程序编译，服务只发布仓库内审核过的 Markdown。工作区文件、令牌和运行记录不会进入清单。技能不扩大调用权限。
 
-| 技能 | 可以这样问 | 预期行为 |
-| --- | --- | --- |
-| [unimi-inspect](skills/unimi-inspect/SKILL.md) | 现在连的是哪台 Unimi？能读文件吗？ | 查询当前节点和实际可发现的能力，空插件时不尝试读文件 |
-| [unimi-work](skills/unimi-work/SKILL.md) | 上次的任务结束了吗？ | 凭回执查询状态。找不到任务编号时请用户补充。明确要求取消时才请求取消 |
-| [unimi-workspace](skills/unimi-workspace/SKILL.md) | 这个工作区的源可用吗？有哪些快照和待处理修改？ | 分清当前源、历史版本和候选修改；缺权限时只报告不能核实 |
+| 名称 | 使用场景 |
+| --- | --- |
+| [unimi-inspect](../../internal/app/skills/unimi-inspect/SKILL.md) | 识别当前节点，区分已加载插件、可发现操作和实际授权 |
+| [unimi-work](../../internal/app/skills/unimi-work/SKILL.md) | 通过 Work 回执跟进任务，区分取消请求与已停止 |
+| [unimi-workspace](../../internal/app/skills/unimi-workspace/SKILL.md) | 核对当前源、快照位置和候选修改，缺权限时不推断状态 |
 
-可在输入框使用 `/` 或新版快捷键 `@` 选中技能。新对话可能没有旧任务的编号，请保留原 Work 回执。需要外部工具的技能依赖已连接应用和对应账号设置。
+### 客户端接入
 
-在仓库根目录用下面的命令生成三个独立 ZIP，输出到新建的临时目录。
+1. 按 [MCP Skills 扩展](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)检查服务能力 `extensions["io.modelcontextprotocol/skills"]` 与 `resources`。新版协议使用 `server/discover`。Unimi 也在旧版 `initialize` 回应中提供声明。
+2. 支持扩展的宿主调用 `skills/list`，以服务身份和技能 URI 共同登记。条目内含原始元数据、文件字节数和摘要。需要刷新单项时调用 `skills/get`，例如 `{"uri":"skill://unimi-work/SKILL.md"}`。当前发布单文件静态清单，不声明动态目录读取。
+3. 调用 `resources/read` 获取同一 URI 的 Markdown，核验字节数与 SHA-256，按宿主的权限与审批机制激活。只支持普通资源的客户端也可使用 `resources/list` 和 `resources/read`。
+4. 服务端只记录发现方法与成功状态。看到 `tools/list` 只能确认工具已同步。看到 `skills/list` 可以确认客户端读取清单，`resources/read` 表示读取资源。是否写入 Agent 技能库或实际激活，须由宿主证实。
 
-```sh
-output="$(mktemp -d)"
-for skill in docs/client/skills/unimi-*; do
-  (cd "$skill" && zip -q "$output/${skill##*/}.zip" SKILL.md)
-done
-printf '%s\n' "$output"
-```
+[Google 的 MCP 接入说明](https://developers.google.com/connected-apps/mcp/server-optimization)列出 2025-11-25 的工具协议。[Gemini 技能说明](https://support.google.com/gemini/answer/17094296?hl=en)介绍技能管理。当前尚无官方依据保证个人自定义 MCP 连接会自动把服务端技能写入 Gemini 账号。连接本身和工具调用不依赖这项扩展。

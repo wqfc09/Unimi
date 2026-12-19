@@ -56,6 +56,10 @@ func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, author
 	if err != nil {
 		return nil, err
 	}
+	skills, err := loadSkills()
+	if err != nil {
+		return nil, err
+	}
 	buildServer := func(ctx context.Context, viaOAuth bool) (*mcp.Server, error) {
 		// Stateless模式每请求创建服务器；目录和权限不会从另一个客户端继承。
 		var toolMeta mcp.Meta
@@ -63,7 +67,16 @@ func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, author
 			toolMeta = mcp.Meta{"securitySchemes": []map[string]any{{"type": "oauth2", "scopes": []string{"mcp"}}}}
 		}
 		catalog := dispatcher.CallFromMCP(ctx, op.Request{Name: "tools.search", Args: json.RawMessage(`{}`)})
-		server := mcp.NewServer(&mcp.Implementation{Name: "unimi", Title: "Unimi", Description: "Workspace tasks and node status", Version: "0.1.0-alpha-dev"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: false}}})
+		server := mcp.NewServer(&mcp.Implementation{Name: "unimi", Title: "Unimi", Description: "Workspace tasks and node status", Version: "0.1.0-alpha-dev"}, &mcp.ServerOptions{
+			Capabilities: &mcp.ServerCapabilities{
+				Tools:      &mcp.ToolCapabilities{ListChanged: false},
+				Resources:  &mcp.ResourceCapabilities{ListChanged: false},
+				Extensions: map[string]any{skillsExtension: map[string]any{}},
+			},
+		})
+		if err := registerSkills(server, skills); err != nil {
+			return nil, err
+		}
 		if catalog.Err != nil {
 			return nil, catalog.Err
 		}

@@ -493,6 +493,12 @@ func (f chatAcceptance) callSDK(t *testing.T, current chatAcceptanceClient, acce
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: current.id, Version: "1"}, nil)
+	if err := mcp.AddSendingCustomMethod[*mcp.ListResourcesParams, *skillListResult](client, "skills/list"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mcp.AddSendingCustomMethod[*mcp.ReadResourceParams, *skillGetResult](client, "skills/get"); err != nil {
+		t.Fatal(err)
+	}
 	transport := &mcpKeyTransport{key: access, base: f.http.Transport}
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: f.base + "/mcp", HTTPClient: &http.Client{Transport: transport, Timeout: 10 * time.Second}, DisableStandaloneSSE: true, MaxRetries: -1}, &mcp.ClientSessionOptions{ProtocolVersion: current.version})
 	if err != nil {
@@ -501,6 +507,9 @@ func (f chatAcceptance) callSDK(t *testing.T, current chatAcceptanceClient, acce
 	defer session.Close()
 	if initialized := session.InitializeResult(); initialized == nil || initialized.ServerInfo == nil || initialized.ServerInfo.Title != "Unimi" || initialized.ProtocolVersion != current.version || initialized.Capabilities == nil || initialized.Capabilities.Tools == nil {
 		t.Fatal("MCP initialize did not negotiate the requested version and tool capability")
+	}
+	if current.review != nil || current.version == "2026-07-28" {
+		checkSkillDiscovery(t, ctx, session)
 	}
 	tools, err := session.ListTools(ctx, nil)
 	if err != nil {
