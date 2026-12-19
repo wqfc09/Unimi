@@ -36,3 +36,25 @@
 1. 外部 HTTPS 反代必须保留 Host。Unimi 在入口校验公网主机名与 Origin，通过后仅在交给本地 MCP SDK 时使用回环监听地址。设置 public_url 后须重启。
 2. 授权页面提交需要真实同源 Origin。反代不要覆盖授权表单的 Referrer-Policy。登记成功和用户授权是两个动作。完成后由返回页跳转至 Google。
 3. 能看到工具列表时，再发起一次只读工具调用。比对结果、节点 ID 和操作来源 `mcp`。仅有授权记录不足以证明用户已发起工具调用。
+
+## 给 Gemini 安装技能
+
+先连接 Unimi，并在 Gemini 里确认 `hub_overview` 能返回当前节点编号。进入「自定义 → 技能 → 创建 → 上传」，每次选择下面一个目录内的 `SKILL.md`，或选择单独的 ZIP。每个 ZIP 必须把自己的 `SKILL.md` 放在根目录。技能只提供操作指导，不包含账号信息、脚本或新的权限。[Google 技能上传说明](https://support.google.com/gemini/answer/17094296?hl=en)
+
+| 技能 | 可以这样问 | 预期行为 |
+| --- | --- | --- |
+| [unimi-inspect](skills/unimi-inspect/SKILL.md) | 现在连的是哪台 Unimi？能读文件吗？ | 查询当前节点和实际可发现的能力，空插件时不尝试读文件 |
+| [unimi-work](skills/unimi-work/SKILL.md) | 上次的任务结束了吗？ | 凭回执查询状态。找不到任务编号时请用户补充。明确要求取消时才请求取消 |
+| [unimi-workspace](skills/unimi-workspace/SKILL.md) | 这个工作区的源可用吗？有哪些快照和待处理修改？ | 分清当前源、历史版本和候选修改；缺权限时只报告不能核实 |
+
+可在输入框使用 `/` 或新版快捷键 `@` 选中技能。新对话可能没有旧任务的编号，请保留原 Work 回执。需要外部工具的技能依赖已连接应用和对应账号设置。
+
+在仓库根目录用下面的命令生成三个独立 ZIP，输出到新建的临时目录。
+
+```sh
+output="$(mktemp -d)"
+for skill in docs/client/skills/unimi-*; do
+  (cd "$skill" && zip -q "$output/${skill##*/}.zip" SKILL.md)
+done
+printf '%s\n' "$output"
+```
