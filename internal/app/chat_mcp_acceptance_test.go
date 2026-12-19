@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"maps"
 	"net/http"
@@ -388,9 +389,24 @@ func (f chatAcceptance) consent(t *testing.T, current chatAcceptanceClient, chec
 	decision := func(choice string) url.Values {
 		t.Helper()
 		response := f.request(t, http.MethodPost, path, chatAcceptanceClient{}, url.Values{"decision": {choice}}, true)
-		response.Body.Close()
-		location, err := url.Parse(response.Header.Get("Location"))
-		if err != nil || response.StatusCode < 300 || response.StatusCode >= 400 {
+		defer response.Body.Close()
+		address := response.Header.Get("Location")
+		if current.review != nil {
+			body, err := io.ReadAll(response.Body)
+			if err != nil || response.StatusCode != http.StatusOK || response.Header.Get("Referrer-Policy") != "no-referrer" {
+				t.Fatal("Google 回调页未正常返回")
+			}
+			_, rest, found := strings.Cut(string(body), `content="0;url=`)
+			escaped, _, closed := strings.Cut(rest, `"`)
+			if !found || !closed || !strings.Contains(string(body), `href="`+escaped+`"`) {
+				t.Fatal("自动跳转与手动返回地址不一致")
+			}
+			address = html.UnescapeString(escaped)
+		} else if response.StatusCode != http.StatusSeeOther {
+			t.Fatalf("unexpected redirect status %d", response.StatusCode)
+		}
+		location, err := url.Parse(address)
+		if err != nil {
 			t.Fatalf("consent decision %q did not redirect (HTTP %d): %v", choice, response.StatusCode, err)
 		}
 		values := location.Query()

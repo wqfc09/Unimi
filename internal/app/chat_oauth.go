@@ -83,6 +83,12 @@ button:first-child{background:var(--accent);color:var(--paper)}button:focus-visi
 <p>此客户端将使用你在当前节点已有的工作区与操作权限。{{if .Offline}}它可以在你离开后刷新授权。{{end}}</p>
 <form method="post"><button name="decision" value="allow">允许访问</button><button name="decision" value="deny">拒绝</button></form>{{end}}</main></html>`))
 
+var googleReturnPage = template.Must(template.New("google-return").Parse(`<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="0;url={{.}}"><title>返回 Google</title>
+<style>body{color-scheme:light dark;background:Canvas;color:CanvasText;margin:10vh auto;max-width:32rem;padding:20px;font:16px/1.6 system-ui}a{display:inline-block;padding:12px 0;color:inherit}</style>
+<main>正在返回 Google…<br><a rel="noreferrer" href="{{.}}">继续前往 Google</a></main></html>`))
+
 func (c *clientFace) chatAuthorization(w http.ResponseWriter, r *http.Request) {
 	if !c.requireHost(w, r) {
 		return
@@ -185,6 +191,15 @@ func (c *clientFace) chatAuthorization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target.RawQuery = callback.Encode()
+	// Google 的回调会继续跳转至另一站点。先结束同源表单提交，再由新页面导航，保留表单来源限制。
+	if target.Scheme == "https" && (target.Host == "oauth-redirect.googleusercontent.com" ||
+		target.Host == "oauth-redirect-sandbox.googleusercontent.com" || target.Host == "oauth-redirect-test.googleusercontent.com") {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		_ = googleReturnPage.Execute(w, target.String())
+		return
+	}
 	http.Redirect(w, r, target.String(), http.StatusSeeOther)
 }
 

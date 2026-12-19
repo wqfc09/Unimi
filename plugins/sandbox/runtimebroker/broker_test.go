@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -28,7 +29,9 @@ func TestAuthenticationGatesCore(t *testing.T) {
 		_, _ = io.WriteString(core, "{\"token\":\"FAKE-CORE-HANDSHAKE-SECRET\"}\n")
 		_ = core.Close()
 		data, err := io.ReadAll(worker)
-		if err != nil && !errors.Is(err, io.EOF) {
+		// 超长帧还留有未读取的换行，Linux 可能在完整拒绝帧之后报告连接重置。
+		resetAfterOversize := len(preface) > maxAuthenticationBytes && errors.Is(err, syscall.ECONNRESET)
+		if err != nil && !resetAfterOversize {
 			t.Fatal(err)
 		}
 		_ = worker.Close()
