@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "label": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "lifecycle": {
+      "enum": [
+        "long_term",
+        "resident",
+        "ephemeral"
+      ],
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "node": {
+      "pattern": "^node_[a-z0-9_]+$",
+      "type": "string"
+    },
+    "trust": {
+      "enum": [
+        "own",
+        "family",
+        "commercial"
+      ],
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "node"
+  ],
+  "title": "core_core_resource_NodeUpdateInput",
+  "type": "object"
+}

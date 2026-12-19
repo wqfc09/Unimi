@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "content": {
+      "description": "有效 UTF-8 文本，最多 1 MiB",
+      "maxLength": 1048576,
+      "type": "string"
+    },
+    "if_revision": {
+      "description": "必须传入刚读取到的 revision；新文件使用空字符串",
+      "type": "string"
+    },
+    "path": {
+      "description": "要写入的根目录内普通文件",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "content",
+    "if_revision"
+  ],
+  "title": "plugins_filesystem_files_WriteInput",
+  "type": "object"
+}

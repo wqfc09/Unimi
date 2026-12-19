@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "node": {
+      "pattern": "^node_[a-z0-9_]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "node"
+  ],
+  "title": "core_core_resource_NodeInput",
+  "type": "object"
+}

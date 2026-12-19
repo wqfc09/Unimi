@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "dst": {
+      "type": "string"
+    },
+    "snapshot": {
+      "type": "string"
+    },
+    "workspace": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace",
+    "snapshot",
+    "dst"
+  ],
+  "title": "core_core_resource_SnapshotRestoreInput",
+  "type": "object"
+}

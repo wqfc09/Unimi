@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "resource_ids": {
+      "description": "要补拉的资源标识",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "since": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "各资源已接收的最后序号",
+      "type": "object"
+    }
+  },
+  "required": [
+    "resource_ids",
+    "since"
+  ],
+  "title": "core_core_sync_PullInput",
+  "type": "object"
+}

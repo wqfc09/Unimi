@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "timeout": {
+      "default": 10,
+      "description": "等待秒数",
+      "maximum": 60,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "work": {
+      "description": "完整 Work ID",
+      "pattern": "^w_[0-9A-HJKMNP-TV-Z]{26}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "work"
+  ],
+  "title": "core_core_work_WaitInput",
+  "type": "object"
+}

@@ -1,0 +1,14 @@
+version: "2"
+linters:
+  default: none
+  enable:
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - forbidigo
+  exclusions:
+    rules:
+      # 工具与测试协议需要stdout；业务插件继续禁止直接打印。
+      - path: '(^|/)(cmd|tools)/|_test\.go$'
+        linters: [forbidigo]

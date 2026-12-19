@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "path": {
+      "description": "待验证TOML文件；省略时使用本节点config.toml",
+      "type": "string"
+    }
+  },
+  "title": "core_core_config_TestInput",
+  "type": "object"
+}

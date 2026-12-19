@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "files": {
+      "description": "要读取的文件列表",
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "description": "要读取的根目录内普通文件",
+            "minLength": 1,
+            "type": "string"
+          },
+          "range": {
+            "additionalProperties": true,
+            "description": "可选的 UTF-8 文本字节范围",
+            "properties": {
+              "end": {
+                "description": "结束字节偏移，不包含该位置；省略时读到文件末尾",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "start": {
+                "description": "起始字节偏移",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "start"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "mode": {
+      "default": "text",
+      "description": "当前只支持 text",
+      "enum": [
+        "text"
+      ],
+      "type": "string"
+    },
+    "per_file_max_bytes": {
+      "default": 1048576,
+      "description": "单文件最大内联字节数",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "total_max_bytes": {
+      "default": 4194304,
+      "description": "整批最大内联字节数",
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "files"
+  ],
+  "title": "plugins_filesystem_files_ReadBatchInput",
+  "type": "object"
+}

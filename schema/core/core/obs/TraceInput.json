@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "op": {
+      "description": "完整操作 ID",
+      "pattern": "^op_[0-9A-HJKMNP-TV-Z]{26}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "op"
+  ],
+  "title": "core_core_obs_TraceInput",
+  "type": "object"
+}

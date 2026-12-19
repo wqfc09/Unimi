@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "path": {
+      "description": "配置根目录内的相对路径，或属于配置根目录的本机绝对路径",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "title": "plugins_filesystem_files_StatInput",
+  "type": "object"
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "candidate": {
+      "pattern": "^cand_[0-9A-HJKMNP-TV-Z]{26}$",
+      "type": "string"
+    },
+    "note": {
+      "maxLength": 16384,
+      "minLength": 1,
+      "type": "string"
+    },
+    "workspace": {
+      "pattern": "^ws_[a-z0-9_]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace",
+    "candidate",
+    "note"
+  ],
+  "title": "core_core_resource_CandidateRejectInput",
+  "type": "object"
+}

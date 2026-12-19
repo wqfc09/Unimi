@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "handoff": {
+      "type": "string"
+    },
+    "plan": {
+      "type": "string"
+    },
+    "thread": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "thread"
+  ],
+  "title": "plugins_agent_CompleteInput",
+  "type": "object"
+}

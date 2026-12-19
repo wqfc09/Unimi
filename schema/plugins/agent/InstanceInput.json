@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "deep": {
+      "type": "boolean"
+    },
+    "instance": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "instance"
+  ],
+  "title": "plugins_agent_InstanceInput",
+  "type": "object"
+}

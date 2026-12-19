@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "prepared_date": "2026-11-05",
+  "go": {
+    "version": "1.26.2"
+  },
+  "modules": [
+    {
+      "path": "github.com/oklog/ulid/v2",
+      "version": "v2.1.2",
+      "purpose": "contract IDs"
+    },
+    {
+      "path": "modernc.org/sqlite",
+      "version": "v1.39.1",
+      "purpose": "Core store"
+    },
+    {
+      "path": "github.com/pressly/goose/v3",
+      "version": "v3.26.0",
+      "purpose": "Core migrations"
+    },
+    {
+      "path": "github.com/spf13/cobra",
+      "version": "v1.10.2",
+      "purpose": "CLI assembly"
+    },
+    {
+      "path": "github.com/pelletier/go-toml/v2",
+      "version": "v2.4.3",
+      "purpose": "strict local TOML configuration"
+    },
+    {
+      "path": "github.com/coder/websocket",
+      "version": "v1.8.15",
+      "purpose": "authenticated node business channel"
+    },
+    {
+      "path": "github.com/modelcontextprotocol/go-sdk",
+      "version": "v1.8.0",
+      "purpose": "loopback Streamable HTTP MCP entry"
+    },
+    {
+      "path": "github.com/godbus/dbus/v5",
+      "version": "v5.2.4",
+      "purpose": "Linux AT-SPI2 accessibility over D-Bus"
+    },
+    {
+      "path": "golang.org/x/sys",
+      "version": "v0.36.0",
+      "purpose": "Linux Landlock, seccomp and cgroup process supervision"
+    }
+  ],
+  "tools": [
+    {
+      "module": "github.com/golangci/golangci-lint/v2/cmd/golangci-lint",
+      "version": "v2.15.0",
+      "path": ".tools/bin/golangci-lint",
+      "state": "installed"
+    },
+    {
+      "name": "restic",
+      "version": "0.18.1",
+      "source": "https://github.com/restic/restic/releases/tag/v0.18.1",
+      "linux_amd64_asset": "restic_0.18.1_linux_amd64.bz2",
+      "linux_amd64_sha256": "680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d",
+      "scope": "isolated real snapshot and Agent entry verification; no global installation"
+    }
+  ],
+  "sources": [
+    {
+      "name": "t3code",
+      "url": "https://github.com/pingdotgg/t3code.git",
+      "commit": "a09aef3287d29f74e2270fae05ab0cef8202cfa1",
+      "path": ".dependencies/t3code",
+      "license": "MIT",
+      "state": "fixed source; real Linux T3/Pi no-model session verified; formal Agent entry blocked at Pi model selection",
+      "node_required": "26.12.1",
+      "package_manager": "pnpm@12.14.0"
+    },
+    {
+      "name": "t3code-orchestration",
+      "url": "https://github.com/pingdotgg/t3code.git",
+      "commit": "d0b5a7aaf8356c7b12f9baf461ea44c3687ad2d2",
+      "path": ".dependencies/t3code-orchestration",
+      "license": "MIT",
+      "state": "workspace orchestration and ACP fork baseline only; existing Pi bridge remains pinned separately",
+      "node_required": "26.14.0",
+      "package_manager": "pnpm@12.26.0"
+    },
+    {
+      "name": "mcpfs",
+      "url": "https://github.com/openai/mcpfs.git",
+      "commit": "48b359f59fb58b7d679594d42dadaa205fd2e62c",
+      "path": ".dependencies/mcpfs",
+      "license": "Apache-2.0",
+      "state": "reference source for MCP resources, tools and Linux mounts; preserve NOTICE"
+    }
+  ],
+  "deferred": [
+    "sqlc integration for broader operation catalog",
+    "rclone/Tailscale plugins and production node discovery"
+  ],
+  "module_lock_authority": "go.mod/go.sum in each module; this list summarizes direct dependencies",
+  "runtime": {
+    "node": "26.12.1",
+    "pnpm": "12.14.0",
+    "pi": "1.4.0",
+    "scope": "reviewed T3 bridge and real Linux managed session; formal first turn blocked at Pi set_model"
+  },
+  "updated_date": "2026-12-19",
+  "web": {
+    "package_manager": "pnpm@11.3.0",
+    "lock": "web/pnpm-lock.yaml",
+    "suite_ui": {
+      "version": "0.1.0",
+      "source": "web/vendor/suite-ui",
+      "packages": [
+        "@suite-ui/react",
+        "@suite-ui/utils"
+      ]
+    }
+  }
+}

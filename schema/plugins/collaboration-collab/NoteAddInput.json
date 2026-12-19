@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "body": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "finding",
+        "decision",
+        "gotcha",
+        "handoff"
+      ],
+      "type": "string"
+    },
+    "scope": {
+      "enum": [
+        "personal",
+        "workspace",
+        "session",
+        "work"
+      ],
+      "type": "string"
+    },
+    "scope_ref": {
+      "type": "string"
+    },
+    "session": {
+      "type": "string"
+    },
+    "supersedes": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind",
+    "scope",
+    "body"
+  ],
+  "title": "plugins_collaboration_collab_NoteAddInput",
+  "type": "object"
+}

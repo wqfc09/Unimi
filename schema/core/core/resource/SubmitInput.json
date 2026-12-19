@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "checkout_id": {
+      "pattern": "^co_[0-9A-HJKMNP-TV-Z]{26}$",
+      "type": "string"
+    },
+    "replica_id": {
+      "pattern": "^rep_[0-9A-HJKMNP-TV-Z]{26}$",
+      "type": "string"
+    },
+    "summary": {
+      "maxLength": 4096,
+      "type": "string"
+    },
+    "workspace": {
+      "pattern": "^ws_[a-z0-9_]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace"
+  ],
+  "title": "core_core_resource_SubmitInput",
+  "type": "object"
+}

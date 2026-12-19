@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "delegate_node": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "delegate_node"
+  ],
+  "title": "core_core_authz_SyncDelegationResetInput",
+  "type": "object"
+}

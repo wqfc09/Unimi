@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "cursor": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "raw": {
+      "type": "boolean"
+    },
+    "work": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "work"
+  ],
+  "title": "plugins_execution_exec_AttachInput",
+  "type": "object"
+}

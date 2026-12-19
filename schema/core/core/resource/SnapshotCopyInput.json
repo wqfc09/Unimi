@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "from": {
+      "type": "string"
+    },
+    "snapshot": {
+      "type": "string"
+    },
+    "to": {
+      "type": "string"
+    },
+    "workspace": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace",
+    "snapshot",
+    "from",
+    "to"
+  ],
+  "title": "core_core_resource_SnapshotCopyInput",
+  "type": "object"
+}

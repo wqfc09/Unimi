@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "resource_ids": {
+      "description": "要读取摘要的资源标识",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "resource_ids"
+  ],
+  "title": "core_core_sync_SummaryInput",
+  "type": "object"
+}

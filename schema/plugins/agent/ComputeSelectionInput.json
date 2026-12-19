@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "authorized_nodes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "candidate_nodes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "instance_node": {
+      "type": "string"
+    },
+    "mode": {
+      "enum": [
+        "auto",
+        "explicit",
+        "agent"
+      ],
+      "type": "string"
+    },
+    "requested_node": {
+      "type": "string"
+    },
+    "runtime_ready": {
+      "type": "boolean"
+    },
+    "sandbox_ready": {
+      "type": "boolean"
+    },
+    "storage_node": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "mode",
+    "instance_node",
+    "storage_node",
+    "candidate_nodes",
+    "authorized_nodes",
+    "runtime_ready",
+    "sandbox_ready"
+  ],
+  "title": "plugins_agent_ComputeSelectionInput",
+  "type": "object"
+}

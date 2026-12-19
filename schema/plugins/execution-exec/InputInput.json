@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "data": {
+      "type": "string"
+    },
+    "eof": {
+      "type": "boolean"
+    },
+    "work": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "work",
+    "data"
+  ],
+  "title": "plugins_execution_exec_InputInput",
+  "type": "object"
+}

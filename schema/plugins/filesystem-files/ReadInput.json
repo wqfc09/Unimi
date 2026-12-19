@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "encoding": {
+      "default": "utf-8",
+      "description": "文本编码；当前支持 utf-8",
+      "enum": [
+        "utf-8",
+        "UTF-8"
+      ],
+      "type": "string"
+    },
+    "line_limit": {
+      "description": "最多返回的文本行数",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "line_offset": {
+      "description": "从 0 开始的文本行偏移",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "path": {
+      "description": "要读取的根目录内普通文件",
+      "minLength": 1,
+      "type": "string"
+    },
+    "range": {
+      "additionalProperties": true,
+      "description": "可选的 UTF-8 文本字节范围",
+      "properties": {
+        "end": {
+          "description": "结束字节偏移，不包含该位置；省略时读到文件末尾",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start": {
+          "description": "起始字节偏移",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "title": "plugins_filesystem_files_ReadInput",
+  "type": "object"
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "body": {
+      "additionalProperties": {},
+      "type": "object"
+    },
+    "to": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "body"
+  ],
+  "title": "plugins_collaboration_collab_SendInput",
+  "type": "object"
+}

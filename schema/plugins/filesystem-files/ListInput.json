@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "path": {
+      "description": "要列举的根目录内目录",
+      "minLength": 1,
+      "type": "string"
+    },
+    "recursive": {
+      "description": "是否递归列举子目录",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "title": "plugins_filesystem_files_ListInput",
+  "type": "object"
+}

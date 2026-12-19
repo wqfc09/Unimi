@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "before": {
+      "type": "string"
+    },
+    "limit": {
+      "default": 50,
+      "maximum": 200,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "scope": {
+      "enum": [
+        "personal",
+        "workspace",
+        "session",
+        "work"
+      ],
+      "type": "string"
+    },
+    "scope_ref": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "scope"
+  ],
+  "title": "plugins_collaboration_collab_NoteListInput",
+  "type": "object"
+}

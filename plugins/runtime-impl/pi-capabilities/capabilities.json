@@ -1,0 +1,43 @@
+{
+  "schema": "unimi.pi-capabilities-evidence.v1",
+  "versions": {
+    "node": "26.12.1",
+    "pi": "1.4.0",
+    "t3Commit": "a09aef3287d29f74e2270fae05ab0cef8202cfa1"
+  },
+  "scope": "Hooks.ToolResultNote and Sessions.Export/Import/PathBound only",
+  "capabilities": {
+    "Hooks.ToolResultNote": {
+      "piNative": true,
+      "t3Forwarded": false,
+      "unimiRuntimeClaim": false,
+      "sandboxTested": false,
+      "agentTested": false,
+      "evidence": "Pi ExtensionRunner.emitToolResult() real runner test; no model or tool execution"
+    },
+    "Sessions.Export": {
+      "piNative": true,
+      "t3Forwarded": false,
+      "unimiRuntimeClaim": false,
+      "sandboxTested": false,
+      "agentTested": false,
+      "evidence": "Pi exportSessionToJsonl() real SDK test against a temporary SessionManager file"
+    },
+    "Sessions.Import": {
+      "piNative": true,
+      "t3Forwarded": false,
+      "unimiRuntimeClaim": false,
+      "sandboxTested": false,
+      "agentTested": false,
+      "evidence": "Pi AgentSessionRuntime.importFromJsonl() real importer test; runtime factory is a no-model lifecycle fixture"
+    },
+    "Sessions.PathBound": {
+      "piNative": true,
+      "t3Forwarded": true,
+      "unimiRuntimeClaim": false,
+      "sandboxTested": false,
+      "agentTested": true,
+      "evidence": "SDK test verifies cwd from copied JSONL; prior T3 relocation record verifies same-cwd restoration and native ID equals destination path"
+    }
+  }
+}

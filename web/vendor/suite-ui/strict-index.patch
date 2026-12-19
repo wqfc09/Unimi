@@ -1,0 +1,64 @@
+diff --git a/src/layout/data-table.tsx b/src/layout/data-table.tsx
+--- a/src/layout/data-table.tsx
++++ b/src/layout/data-table.tsx
+@@ -412,7 +412,7 @@
+                             col.cellClassName,
+                           )}
+                         >
+-                          {col.primary && groupKey && index > 0 && groupKey(row) === groupKey(rows[index - 1])
++                          {col.primary && groupKey && index > 0 && groupKey(row) === groupKey(rows[index - 1]!)
+                             ? <span className="sr-only">{col.cell(row)}</span>
+                             : col.cell(row)}
+                         </td>
+@@ -479,7 +479,7 @@
+                           />
+                         </div>
+                       ) : null}
+-                      {mobileContent ? mobileContent(row, !groupKey || !index || groupKey(row) !== groupKey(rows[index - 1])) : primaryCol ? (
++                      {mobileContent ? mobileContent(row, !groupKey || !index || groupKey(row) !== groupKey(rows[index - 1]!)) : primaryCol ? (
+                         <div
+                           className={cn(
+                             "min-w-0 flex-1 text-sm text-foreground",
+diff --git a/src/layout/list-toolbar.tsx b/src/layout/list-toolbar.tsx
+--- a/src/layout/list-toolbar.tsx
++++ b/src/layout/list-toolbar.tsx
+@@ -66,10 +66,10 @@
+               </DropdownMenu>
+               {actions.length === 1 ? (
+                 <Button
+-                  variant="ghost" size={actions[0].icon ? "icon-sm" : "sm"}
+-                  aria-label={actions[0].label} disabled={actions[0].disabled} onClick={actions[0].onSelect}
++                  variant="ghost" size={actions[0]!.icon ? "icon-sm" : "sm"}
++                  aria-label={actions[0]!.label} disabled={actions[0]!.disabled} onClick={actions[0]!.onSelect}
+                 >
+-                  {actions[0].icon ?? actions[0].label}
++                  {actions[0]!.icon ?? actions[0]!.label}
+                 </Button>
+               ) : (
+                 <ActionMenu label={actionsLabel} items={actions} />
+diff --git a/src/layout/page-header.tsx b/src/layout/page-header.tsx
+--- a/src/layout/page-header.tsx
++++ b/src/layout/page-header.tsx
+@@ -107,7 +107,7 @@
+             {ancestors.map((item, index) => (
+               <Fragment key={`${item.label}:${item.to ?? item.href ?? index}`}>
+                 {index > 0 ? (
+-                  <li role="presentation" aria-hidden="true" className={cn("inline-flex items-center", (item.hideOnMobile || ancestors[index - 1].hideOnMobile) && "hidden sm:inline-flex")}>
++                  <li role="presentation" aria-hidden="true" className={cn("inline-flex items-center", (item.hideOnMobile || ancestors[index - 1]!.hideOnMobile) && "hidden sm:inline-flex")}>
+                     <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/70" />
+                   </li>
+                 ) : null}
+diff --git a/src/maintenance/detail-actions.tsx b/src/maintenance/detail-actions.tsx
+--- a/src/maintenance/detail-actions.tsx
++++ b/src/maintenance/detail-actions.tsx
+@@ -9,8 +9,8 @@
+   return (
+     <div className="flex flex-wrap items-center justify-end gap-2">
+       {secondary.length === 1 ? (
+-        <Button type="button" size="sm" variant="outline" onClick={secondary[0].onSelect}>
+-          {secondary[0].label}
++        <Button type="button" size="sm" variant="outline" onClick={secondary[0]!.onSelect}>
++          {secondary[0]!.label}
+         </Button>
+       ) : secondary.length > 1 ? (
+         <ActionMenu label="更多操作" showLabel size="sm" items={secondary} />

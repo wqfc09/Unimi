@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "expected_version": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "goal": {
+      "type": "string"
+    },
+    "plan": {
+      "type": "string"
+    },
+    "session": {
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "active",
+        "done",
+        "abandoned"
+      ],
+      "type": "string"
+    },
+    "steps": {
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "claimed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lease": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ordinal": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ordinal",
+          "title",
+          "state"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "workspace": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace",
+    "session",
+    "goal",
+    "state",
+    "expected_version",
+    "steps"
+  ],
+  "title": "plugins_collaboration_collab_PlanUpdateInput",
+  "type": "object"
+}

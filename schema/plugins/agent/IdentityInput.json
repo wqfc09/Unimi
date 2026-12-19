@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "instance": {
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "mode": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "resident": {
+      "type": "boolean"
+    },
+    "workspace": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "label",
+    "instance",
+    "workspace",
+    "mode"
+  ],
+  "title": "plugins_agent_IdentityInput",
+  "type": "object"
+}

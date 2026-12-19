@@ -1,0 +1,6 @@
+# 只允许 esbuild 运行安装脚本（校验本平台二进制）；其余依赖的脚本一律不跑。
+allowBuilds:
+  esbuild: true
+
+patchedDependencies:
+  '@suite-ui/react@0.1.0': vendor/suite-ui/strict-index.patch

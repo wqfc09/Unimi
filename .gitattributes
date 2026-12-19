@@ -1,0 +1,18 @@
+* text=auto eol=lf
+*.go text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+*.sql text eol=lf
+*.sh text eol=lf
+*.docx binary
+*.png binary
+*.jpg binary
+*.pdf binary
+*.gz binary
+*.zip binary
+
+# 历史文档保留原始字节，不对归档执行空白规范化。
+archive/** -whitespace
+*.tgz binary

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "kind": {
+      "enum": [
+        "git",
+        "plain",
+        "hybrid"
+      ],
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "node": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "path_name": {
+      "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
+      "type": "string"
+    },
+    "workspace": {
+      "pattern": "^ws_[a-z0-9_]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace",
+    "label",
+    "kind",
+    "node",
+    "path"
+  ],
+  "title": "core_core_resource_RegisterInput",
+  "type": "object"
+}

@@ -1,0 +1,19 @@
+{
+  "name": "unimi-t3-pi-probe",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "probe:prepare": "node prepare-t3-mirror.mjs",
+    "probe:no-model": "node .work/packages/t3-pi-probe/no-model.mjs",
+    "probe:magpie-check": "node magpie-smoke.mjs --check-cli",
+    "probe:magpie": "node magpie-smoke.mjs --run",
+    "probe:t3-adapter-check": "node t3-adapter-smoke.mjs --check-cli",
+    "probe:t3-adapter": "node t3-adapter-smoke.mjs --run",
+    "probe:t3-relocation-check": "node t3-session-relocation-smoke.mjs",
+    "probe:t3-relocation": "node t3-session-relocation-smoke.mjs --run"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.4.0"
+  }
+}

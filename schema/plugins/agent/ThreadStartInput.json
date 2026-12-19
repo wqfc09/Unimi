@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "compute_mode": {
+      "type": "string"
+    },
+    "compute_node": {
+      "type": "string"
+    },
+    "identity": {
+      "type": "string"
+    },
+    "node": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "string"
+    },
+    "session": {
+      "type": "string"
+    },
+    "snapshot": {
+      "type": "string"
+    },
+    "source_node": {
+      "type": "string"
+    },
+    "target_node": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "identity",
+    "task"
+  ],
+  "title": "plugins_agent_ThreadStartInput",
+  "type": "object"
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "snapshot": {
+      "pattern": "^S-[A-Za-z0-9+_-]+$",
+      "type": "string"
+    },
+    "workspace": {
+      "pattern": "^ws_[a-z0-9_]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace",
+    "snapshot"
+  ],
+  "title": "plugins_filesystem_files_WorkspaceCheckoutInput",
+  "type": "object"
+}

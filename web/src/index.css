@@ -1,0 +1,55 @@
+@import "tailwindcss";
+@import "@suite-ui/react/zinc.css";
+
+:root {
+  color-scheme: light;
+  --rail: hsl(0 0% 98%);
+  --rail-active: hsl(240 9% 93.5%);
+  --ok: #047857;
+  --wait: #92400e;
+}
+
+.dark {
+  color-scheme: dark;
+  --rail: hsl(240 8% 7%);
+  --rail-active: hsl(240 3.7% 15.9%);
+  --ok: #34d399;
+  --wait: #fbbf24;
+}
+
+@theme inline {
+  --color-rail-active: var(--rail-active);
+  --color-ok: var(--ok);
+  --color-wait: var(--wait);
+  --color-rail: var(--rail);
+}
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+@layer base {
+  * { border-color: hsl(var(--border)); }
+
+  html {
+    background: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--primary));
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

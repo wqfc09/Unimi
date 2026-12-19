@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "work": {
+      "description": "完整 Work ID",
+      "pattern": "^w_[0-9A-HJKMNP-TV-Z]{26}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "work"
+  ],
+  "title": "core_core_work_WorkInput",
+  "type": "object"
+}

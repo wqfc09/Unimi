@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "glob": {
+      "description": "可选的相对搜索起点的 path.Match 文件模式",
+      "maxLength": 4096,
+      "type": "string"
+    },
+    "path": {
+      "description": "搜索起点；目录会递归搜索普通文件",
+      "minLength": 1,
+      "type": "string"
+    },
+    "query": {
+      "description": "按行匹配的 UTF-8 子串",
+      "maxLength": 4096,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "query"
+  ],
+  "title": "plugins_filesystem_files_SearchInput",
+  "type": "object"
+}

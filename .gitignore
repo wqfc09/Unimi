@@ -1,0 +1,30 @@
+# 本地下载的上游源码和工具，由 dependencies.lock.json 记录版本。
+.dependencies/
+.tools/
+node_modules/
+dist/
+bin/
+coverage.out
+*.test
+*.prof
+.DS_Store
+.env
+.env.*
+!.env.example
+.unimi/
+.codex-cache/
+# 前端构建产物由 go:embed 打包；只跟踪占位文件，保证未构建时也能编译。
+web/build/*
+!web/build/.keep
+web/tsconfig.tsbuildinfo
+# 本机独立运行目录，禁止提交运行数据。
+.unimi-local/
+
+# 运行时状态和诊断输出
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log

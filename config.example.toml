@@ -1,0 +1,50 @@
+# 保存到明确指定的 Home/config.toml；同一Home的node.id不可改变。
+[node]
+id = "node_local"
+profile = "minimal"
+listen = "unix"
+
+# 需要 serve --workspace <目录>；显式列表覆盖入口默认插件。
+# enabled = [] 禁用全部插件；省略 [plugins] 则沿用 --workspace/--demo 默认装配。
+[plugins]
+enabled = ["files", "exec"]
+
+[roles]
+"source.access" = "files"
+
+# 网络监听（0097）。不写 [listen] 时只有本机管理 socket；写了则省略的项取默认端口，"" 关闭。
+# 客户端面只听回环，对外由 nginx 或 Cloudflare 终结 HTTPS；浏览器登录用 unimi client login-link。
+# [listen]
+# peer       = "127.0.0.1:17420"            # 节点面
+# client     = "127.0.0.1:17430"            # 客户端面：前端、/api、/mcp、OAuth
+# public_url = "https://unimi.example.com"  # 经反代访问时的对外地址
+
+# 对端路线（取代 --peer）；当前只实现 direct。
+# [[peers]]
+# node     = "node_nas"
+# route    = "direct"
+# url      = "wss://nas.example.com:17420/node"
+# priority = 10
+
+[retention]
+log_info = "30d"
+log_warn = "90d"
+log_error = "180d"
+
+# 在 [plugins].enabled 中加入 "computer-use" 后，只列出本节点准许运行桌面操作的应用。
+# [plugin.computer-use]
+# allowed_apps = ["org.chromium.Chromium"]
+
+# MCP 聊天客户端需要启用 [listen].client。回调从对应平台复制，须逐字匹配。
+# [[mcp_clients]]
+# id = "chatgpt"
+# label = "ChatGPT"
+# redirect_uris = ["https://chatgpt.com/connector_platform_oauth_redirect"]
+# secret_sha256 = "<已登记客户端密钥的 64 位十六进制 SHA-256 摘要>"
+#
+# [[mcp_clients]]
+# id = "gemini"
+# label = "Gemini"
+# allow_registration = true
+# 个人网页首次连接省略 redirect_uris，由节点管理员在授权页批准登记。
+# 已知完整回调时可指定精确名单，详见 docs/client/gemini.md。
