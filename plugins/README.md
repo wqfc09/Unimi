@@ -17,4 +17,4 @@
 | [oauth](oauth/) | OAuth 客户端、授权服务器与 MCP 配置适配 |
 | [testing-echo](testing-echo/) · [testing-external-fake](testing-external-fake/) · [testing-runtime-fake](testing-runtime-fake/) | 示例与测试替身 |
 
-常规构建不需要下载 T3Code 或 MCPFS。运行时实验条件见[开发与检查](../docs/operations/local.md)。
+常规构建不需要下载 T3Code 或 MCPFS。运行时实验条件见[开发与检查](../handbook/operations/local.md)。

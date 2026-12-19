@@ -28,3 +28,6 @@ web/tsconfig.tsbuildinfo
 *.sqlite-wal
 *.sqlite-shm
 *.log
+
+# 本地设计、运维和验收资料，仅在本机保留。
+/docs/

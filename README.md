@@ -4,7 +4,7 @@ Unimi 是一个面向个人工作区的多节点智能体运行与协作系统�
 
 **Alpha 开发版**。建议先用独立的 Home 和空工作目录试运行。首版面向单属主使用。完整的跨机智能体编排、管家故障接管、Windows 原生节点和内置 SSH 仍在设计或验证中。
 
-[文档索引](docs/README.md) · [工作区与节点](docs/architecture/workspace.md) · [Gemini 接入](docs/client/gemini.md) · [贡献指南](CONTRIBUTING.md)
+[文档索引](handbook/README.md) · [工作区与节点](handbook/architecture/workspace.md) · [Gemini 接入](handbook/client/gemini.md) · [贡献指南](CONTRIBUTING.md)
 
 ## 在本机运行
 
@@ -40,16 +40,16 @@ home="/tmp/unimi.XXXXXXXX"
 ./bin/unimi --home "$home" client login-link
 ```
 
-首次尝试文件读写请按[本地开发与检查](docs/operations/local.md)另建工作区。更多插件和监听配置见 [config.example.toml](config.example.toml)。
+首次尝试文件读写请按[本地开发与检查](handbook/operations/local.md)另建工作区。更多插件和监听配置见 [config.example.toml](config.example.toml)。
 
 ## 源码导航
 
 | 关注点 | 入口 |
 | --- | --- |
-| 身份、权限、操作、长任务与恢复 | [Core](core/) · [节点与回执](docs/architecture/nodes.md) |
-| 文件、快照、运行环境、智能体 | [插件](plugins/) · [运行与编排](docs/architecture/agents.md) |
-| 客户端与工具连接 | [工作台](docs/client/workbench.md) · [Web](web/) |
-| 构建、测试与上游源码 | [开发与运维](docs/operations/local.md) · [组件索引](docs/components/README.md) |
+| 身份、权限、操作、长任务与恢复 | [Core](core/) · [节点与回执](handbook/architecture/nodes.md) |
+| 文件、快照、运行环境、智能体 | [插件](plugins/) · [运行与编排](handbook/architecture/agents.md) |
+| 客户端与工具连接 | [工作台](handbook/client/workbench.md) · [Web](web/) |
+| 构建、测试与上游源码 | [开发与运维](handbook/operations/local.md) · [组件索引](handbook/components/README.md) |
 
 ## 许可
 

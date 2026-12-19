@@ -47,4 +47,4 @@ log_error = "180d"
 # label = "Gemini"
 # allow_registration = true
 # 个人网页首次连接省略 redirect_uris，由节点管理员在授权页批准登记。
-# 已知完整回调时可指定精确名单，详见 docs/client/gemini.md。
+# 已知完整回调时可指定精确名单，详见 handbook/client/gemini.md。

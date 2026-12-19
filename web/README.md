@@ -1,6 +1,6 @@
 # Unimi 前端外壳
 
-工作台使用同源 HTTP 和 SSE。参阅[客户端工作台](../docs/client/workbench.md)。
+工作台使用同源 HTTP 和 SSE。参阅[客户端工作台](../handbook/client/workbench.md)。
 
 ```sh
 pnpm install
