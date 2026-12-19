@@ -4,3 +4,8 @@ allowBuilds:
 
 patchedDependencies:
   '@suite-ui/react@0.1.0': vendor/suite-ui/strict-index.patch
+
+# 两个锁定的本地源码包没有 npm 发布记录。
+minimumReleaseAgeExclude:
+  - '@suite-ui/react@0.1.0'
+  - '@suite-ui/utils@0.1.0'

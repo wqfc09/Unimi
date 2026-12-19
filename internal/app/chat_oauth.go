@@ -88,7 +88,8 @@ func (c *clientFace) chatAuthorization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	// 同源表单须保留 Origin，跳往外部回调时仍不发送 Referer。
+	w.Header().Set("Referrer-Policy", "same-origin")
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || q.Get("response_type") != "code" {
 		http.Error(w, "invalid_request", http.StatusBadRequest)

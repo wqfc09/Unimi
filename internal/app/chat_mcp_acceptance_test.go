@@ -348,6 +348,9 @@ func (f chatAcceptance) consent(t *testing.T, current chatAcceptanceClient, chec
 		page := f.request(t, http.MethodGet, path, chatAcceptanceClient{}, nil, false)
 		body, err := io.ReadAll(page.Body)
 		page.Body.Close()
+		if page.Header.Get("Referrer-Policy") != "same-origin" {
+			t.Fatal("登记表单必须保留同源 Origin")
+		}
 		if err != nil || page.StatusCode != 200 || !strings.Contains(string(body), "批准登记并继续") {
 			t.Fatalf("review page HTTP %d: %v", page.StatusCode, err)
 		}
@@ -374,6 +377,9 @@ func (f chatAcceptance) consent(t *testing.T, current chatAcceptanceClient, chec
 		}
 	}
 	page := f.request(t, http.MethodGet, path, chatAcceptanceClient{}, nil, true)
+	if page.Header.Get("Referrer-Policy") != "same-origin" {
+		t.Fatal("授权表单必须保留同源 Origin")
+	}
 	content, err := io.ReadAll(io.LimitReader(page.Body, 1<<20))
 	page.Body.Close()
 	if err != nil || page.StatusCode != http.StatusOK || !strings.Contains(string(content), current.label) || !strings.Contains(string(content), "<form") {
