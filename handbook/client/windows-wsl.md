@@ -91,6 +91,8 @@ $base = "/home/me/.unimi-lan"
 
 ### 构建包与限制
 
-在 GitHub Actions 的 Platform packages 页面选择成功运行，下载对应平台的 ZIP。每个自动构建包在 REVISION 中写入源码提交号。包保留七天，未执行商店签名、Apple 公证或发布 Release。Mac 包中的 Unimi.app 采用本机临时签名，默认使用 AgentENV 后端。
+在 GitHub Actions 的 Platform packages 页面选择成功运行，下载对应平台的 ZIP。普通构建包保留一天，超出仓库临时存储限制时会跳过上传。正式版本在 GitHub Releases 下载，可用 SHA256SUMS 核对文件。ZIP 中的 REVISION 记录源码提交号。
 
-工作流在 Windows 上运行 Helper 与托盘逻辑测试，在 Linux 和 macOS 上检查独立文件模块。真实 Windows 托盘外观、WSL2、NTFS 文件系统、Hyper-V 防火墙及跨机线路仍需在现场验证。双机实验不连接生产协调节点。日后接入协调节点需统一初始主体与配对关系，禁止自动合并两个已有身份。
+一台标准 Linux 主机负责测试和交叉编译。Windows、Mac 测试程序只做交叉编译，平台交互、WSL2、NTFS 和 Hyper-V 防火墙需实机验证。Mac 包内有 Unimi.app，采用 Go 链接器生成的 arm64 可执行文件，未做 Apple 开发者签名或公证，系统可能限制打开。菜单默认使用 AgentENV 后端。
+
+双机实验不连接生产协调节点。日后接入协调节点需统一初始主体与配对关系，禁止自动合并两个已有身份。

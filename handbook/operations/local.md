@@ -33,4 +33,6 @@ printf '%s\n' "$sample"
 - `scripts/prepare-sources.py` 读取 [dependencies.lock.json](../../dependencies.lock.json) 下载指定上游。现有工作树只核对提交，不自动替换。
 - [T3 桥来源](../../plugins/runtime-impl/t3-bridge/UPSTREAM.md)说明运行桥使用的固定版本。新版编排源码供单独研究。两个版本的运行要求和验收结果分开记录。
 - `plugins/runtime-impl/t3-probe/` 包含本机驱动探针。带真实模型的探针可能连接已配置的模型服务并产生费用。常规检查不会主动运行这些探针。
-- `scripts/build-experiment.sh` 需要 Apple Silicon 开发环境，生成本机、Linux 和 Windows WSL 辅助程序的实验产物。Windows 辅助程序只用于 WSL。
+- 跨平台包统一使用 [Platform packages](../../.github/workflows/platform.yml)。推送 main 后自动运行，也可以用已登录的 GitHub CLI 执行 `bash scripts/build-experiment.sh` 手动触发 main 上的工作流。脚本不会上传未提交内容或下载产物。
+- [共用工作流](../../.github/workflows/ci.yml)在一台标准 Ubuntu Runner 上顺序完成测试、前端和各平台编译。仅在公开仓库启用。PR 只验证。日常 ZIP 保留一天，若仓库当前未过期产物加本批超过 400 MB，则跳过上传并写入运行摘要。账户中其他仓库及 Packages 的用量需要单独核对。
+- 正式发布须由维护者明确授权，在已验证的 main 提交上推送新的版本标签。格式为 vX.Y.Z，预发布可带 -alpha.N、-beta.N 或 -rc.N 后缀。[标签工作流](../../.github/workflows/release.yml)验证版本和提交归属，成功后发布 GitHub Release，包含 ZIP 与 SHA256SUMS。普通构建不会发布版本。

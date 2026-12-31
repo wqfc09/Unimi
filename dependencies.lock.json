@@ -154,6 +154,7 @@
     "module": "desktop/companion",
     "go": "1.27.3",
     "github.com/egoist/mygo": "v0.11.1",
+    "github.com/ebitengine/purego": "v0.11.1",
     "lock": "desktop/companion/go.sum"
   },
   "agentenv_mac": {

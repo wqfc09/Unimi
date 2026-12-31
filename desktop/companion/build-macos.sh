@@ -13,7 +13,7 @@ mkdir -p "$(dirname "$app")"
 mkdir "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "NOTICES.txt" "$app/Contents/Resources/NOTICES.txt"
-GOWORK=off GOTOOLCHAIN=go1.27.3 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" -o "$app/Contents/MacOS/Unimi" .
+GOWORK=off GOTOOLCHAIN=go1.27.3 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" -o "$app/Contents/MacOS/Unimi" .
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,6 +29,11 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+if [ "$(uname -s)" = Darwin ]; then
+    plutil -lint "$app/Contents/Info.plist"
+    codesign --force --sign - "$app"
+    codesign --verify --strict "$app"
+else
+    python3 -c 'import plistlib,sys; plistlib.load(open(sys.argv[1],"rb"))' "$app/Contents/Info.plist"
+    file "$app/Contents/MacOS/Unimi" | grep -E 'Mach-O.*arm64'
+fi

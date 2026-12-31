@@ -1,47 +1,125 @@
-name: checks
+name: Linux build
 on:
-  push:
-  pull_request:
-permissions:
-  contents: read
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+
+# 检查、打包和发布共用同一个队列。不能为新提交取消正在发布的版本。
+concurrency:
+  group: unimi-linux
+  queue: max
+
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify release tag and source
+        if: inputs.publish
+        run: |
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor HEAD origin/main
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: '1.26.2'
-          cache-dependency-path: '**/go.sum'
-      - name: Install pinned linter
-        run: GOBIN="$PWD/.tools/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-      - name: Build, test and check contracts
-        run: ./scripts/check.sh
-
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
+          go-version-file: go.mod
+          cache: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.7.0'
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.26.2'
-          cache-dependency-path: '**/go.sum'
-      - name: Test and build the embedded frontend
+          package-manager-cache: false
+      - name: Test and build the web app once
         working-directory: web
         run: |
           npm exec --yes --package=pnpm@11.3.0 -- pnpm install --frozen-lockfile
           npm exec --yes --package=pnpm@11.3.0 -- pnpm test
           npm exec --yes --package=pnpm@11.3.0 -- pnpm build
-      - name: Compile Unimi with the built frontend
-        run: go build -o "$RUNNER_TEMP/unimi" ./cmd/unimi
+          test -s build/index.html
+      - name: Linux tests, contracts and lint
+        run: |
+          GOBIN="$PWD/.tools/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+          ./scripts/check.sh
+          (cd unimifs && GOWORK=off go test -mod=readonly -race ./...)
+      - name: Check Windows launcher syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'scripts/lan/Start-Unimi.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
+      - name: Cross-compile platform tests without executing them
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          GOOS=windows GOARCH=amd64 go test -c -o "$RUNNER_TEMP/helper.test.exe" ./internal/wslhelper
+          cd desktop/companion
+          export GOWORK=off GOTOOLCHAIN=go1.27.3
+          GOOS=windows GOARCH=amd64 go test -mod=readonly -c -o "$RUNNER_TEMP/tray.test.exe" .
+          GOOS=darwin GOARCH=arm64 go test -mod=readonly -c -o "$RUNNER_TEMP/menu.test" .
+      - name: Cross-compile and verify all three packages
+        run: |
+          bash scripts/lan/build.sh "$RUNNER_TEMP/packages"
+          cd "$RUNNER_TEMP/packages"
+          test "$(find . -name '*.zip' | wc -l)" -eq 3
+          for file in *.zip; do
+            unzip -tq "$file"
+            test "$(unzip -p "$file" '*/REVISION')" = "$GITHUB_SHA"
+          done
+          sha256sum *.zip > SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: Bound temporary artifact storage
+        id: quota
+        if: "!inputs.publish && github.event_name != 'pull_request'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          used=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired == false) | .size_in_bytes' | awk '{n+=$1} END {printf "%.0f",n}')
+          size=$(du -cb "$RUNNER_TEMP"/packages/*.zip | tail -1 | cut -f1)
+          echo "Repository artifacts: $used bytes, new ZIPs: $size bytes." >> "$GITHUB_STEP_SUMMARY"
+          if (( used + size <= 400000000 )); then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Skipping all three uploads to stay below the repository's 400 MB artifact limit."
+            echo "Uploads skipped. Retry after older artifacts expire." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.quota.outputs.upload == 'true'
+        with:
+          path: ${{ runner.temp }}/packages/Unimi-LAN-Mac-arm64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.quota.outputs.upload == 'true'
+        with:
+          path: ${{ runner.temp }}/packages/Unimi-WSL-Windows-x64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.quota.outputs.upload == 'true'
+        with:
+          path: ${{ runner.temp }}/packages/Unimi-WSL-Windows-arm64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+      - name: Publish the verified tag
+        if: inputs.publish && github.ref_type == 'tag' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/packages"
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            "${flags[@]}" *.zip SHA256SUMS
