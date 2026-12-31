@@ -24,7 +24,7 @@ build() {
   done
   if [[ $os == linux ]]; then
     CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o "$dir/unimi-wsl-helper.exe" ./cmd/unimi-wsl-helper
-    (cd desktop/companion && GOWORK=off CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build -mod=readonly -trimpath -buildvcs=false -ldflags='-H=windowsgui -s -w' -o "$dir/UnimiTray.exe" .)
+    (cd desktop/companion && GOWORK=off GOTOOLCHAIN=go1.27.3 CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build -mod=readonly -trimpath -buildvcs=false -ldflags='-H=windowsgui -s -w' -o "$dir/UnimiTray.exe" .)
     cp desktop/companion/NOTICES.txt scripts/lan/Start-Unimi.ps1 "$dir/"
   fi
   if [[ $os == darwin && $(uname -s) == Darwin ]]; then

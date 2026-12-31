@@ -37,6 +37,7 @@ jobs:
         working-directory: desktop/companion
         env:
           GOWORK: 'off'
+          GOTOOLCHAIN: go1.27.3
         run: go test -mod=readonly -count=1 -v .
 
   package:
@@ -85,6 +86,7 @@ jobs:
         working-directory: desktop/companion
         env:
           GOWORK: 'off'
+          GOTOOLCHAIN: go1.27.3
         run: go test -mod=readonly .
       - name: Build and inspect ZIP
         run: |
