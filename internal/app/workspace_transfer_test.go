@@ -25,7 +25,6 @@ func TestWorkspaceTransferAcrossNodeChannel(t *testing.T) {
 	}
 	rev := ""
 	input := workspaceTransferInput{Source: workspaceTransferTarget{"node_entry_a", "ws_local", "input.bin"}, Destination: workspaceTransferTarget{"node_entry_b", "ws_remote", "output.bin"}, IfRevision: &rev}
-	loseReceipt := false
 	call := func(ctx context.Context, node, workspace string, req op.Request) op.Result {
 		if node == "node_entry_a" && workspace == "ws_local" {
 			return nodeEntryLocal(t, f.a, req)
@@ -38,9 +37,6 @@ func TestWorkspaceTransferAcrossNodeChannel(t *testing.T) {
 			t.Fatal(err)
 		}
 		args["path"] = "unimi://entry-b/project/" + args["path"].(string)
-		if loseReceipt && args["offset"] == float64(files.TransferChunk) {
-			relay.drop.Store(true)
-		}
 		r, err := CallNode(ctx, f.a, node, nodeEntryRequest(req.Name, args))
 		if err != nil {
 			t.Fatal(err)
@@ -79,7 +75,7 @@ func TestWorkspaceTransferAcrossNodeChannel(t *testing.T) {
 	input.Source, input.Destination = input.Destination, input.Source
 	input.Destination.Path = "lost.bin"
 	f.allow(t, "read", "write")
-	loseReceipt = true
+	relay.dropAfter.Store(&relayWrite{filepath.Join(f.workspace, input.Destination.Path), data})
 	r = copyWorkspaceFile(t.Context(), input, call)
 	if r.Err == nil || r.Err.Code != errs.UnknownOutcome || relay.dropped.Load() != 1 {
 		t.Fatal("lost final receipt", r.Err)

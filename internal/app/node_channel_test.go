@@ -250,10 +250,15 @@ func TestNodeChannelEntryAuthorizationReadWriteStatus(t *testing.T) {
 	}
 }
 
+type relayWrite struct {
+	path    string
+	content []byte
+}
+
 type nodeEntryRelay struct {
 	listener    net.Listener
 	target      string
-	drop        atomic.Bool
+	dropAfter   atomic.Pointer[relayWrite]
 	dropped     atomic.Int64
 	mu          sync.Mutex
 	connections map[net.Conn]struct{}
@@ -303,9 +308,13 @@ func newNodeEntryRelay(t *testing.T, target string) *nodeEntryRelay {
 				for {
 					count, err := destination.Read(buffer)
 					if count > 0 {
-						if relay.drop.CompareAndSwap(true, false) {
-							relay.dropped.Add(1)
-							return
+						// 同一通道也有后台流量。等目标内容真正落盘，再截断返回方向。
+						if want := relay.dropAfter.Load(); want != nil {
+							data, readErr := os.ReadFile(want.path)
+							if readErr == nil && bytes.Equal(data, want.content) && relay.dropAfter.CompareAndSwap(want, nil) {
+								relay.dropped.Add(1)
+								return
+							}
 						}
 						if _, writeErr := source.Write(buffer[:count]); writeErr != nil {
 							return
@@ -328,8 +337,9 @@ func TestNodeChannelWriteLossThenExplicitStatus(t *testing.T) {
 	read := nodeEntryRequest("fs.read", map[string]any{"path": "unimi://entry-b/project/data.txt"})
 	initial := nodeEntryRemote(t, f.a, read)
 	revision := initial.Data.(map[string]any)["revision"]
-	relay.drop.Store(true)
-	result, err := CallNode(context.Background(), f.a, "node_entry_b", nodeEntryRequest("fs.write", map[string]any{"path": "unimi://entry-b/project/data.txt", "content": "one-write-before-lost-receipt", "if_revision": revision}))
+	const written = "one-write-before-lost-receipt"
+	relay.dropAfter.Store(&relayWrite{filepath.Join(f.workspace, "data.txt"), []byte(written)})
+	result, err := CallNode(context.Background(), f.a, "node_entry_b", nodeEntryRequest("fs.write", map[string]any{"path": "unimi://entry-b/project/data.txt", "content": written, "if_revision": revision}))
 	if err != nil || result.Err == nil || result.Err.Code != errs.UnknownOutcome || result.Err.SideEffect != errs.SideEffectPossible {
 		t.Fatal("write response loss was not unknown", err, result.Err)
 	}
@@ -337,7 +347,7 @@ func TestNodeChannelWriteLossThenExplicitStatus(t *testing.T) {
 		t.Fatal("test did not lose response")
 	}
 	content, err := os.ReadFile(filepath.Join(f.workspace, "data.txt"))
-	if err != nil || string(content) != "one-write-before-lost-receipt" {
+	if err != nil || string(content) != written {
 		t.Fatal("target write did not happen", err)
 	}
 	status := nodeEntryRemote(t, f.a, nodeEntryRequest("op.status", map[string]any{"op": result.Op}))
