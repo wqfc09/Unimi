@@ -2,6 +2,7 @@ package restic
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -42,6 +43,9 @@ func (s *Store) DescribeTransfer(ctx context.Context, request transportrole.Snap
 	if _, err := s.run(ctx, request.Workspace, nil, "", false, "restore", snapshotNativeID(info.NativeID), "--target", sourceDir, "--verify", "--no-lock"); err != nil {
 		return transportrole.SnapshotTransferDescription{}, err
 	}
+	if err := verifyTransferRevision(ctx, sourceDir, request.Revision); err != nil {
+		return transportrole.SnapshotTransferDescription{}, err
+	}
 	archivePath := filepath.Join(root, "payload.tar.zst")
 	f, err := os.Create(archivePath)
 	if err != nil {
@@ -55,15 +59,22 @@ func (s *Store) DescribeTransfer(ctx context.Context, request transportrole.Snap
 	if closeErr != nil {
 		return transportrole.SnapshotTransferDescription{}, errs.New(errs.Unavailable, "transfer_archive_unavailable", "无法关闭快照传输归档")
 	}
-	key := transferCacheKey(request)
 	now := time.Now()
-	transferArtifactsMu.Lock()
-	cleanupTransferArtifactsLocked(now)
-	if old := transferArtifacts[key]; old != nil {
-		_ = os.RemoveAll(old.root)
+	if err := s.transfers.clear(now); err != nil {
+		return transportrole.SnapshotTransferDescription{}, err
 	}
-	transferArtifacts[key] = &transferArtifact{root: root, path: archivePath, digest: digest, created: now}
-	transferArtifactsMu.Unlock()
+	cache := &s.transfers
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.pending == nil {
+		cache.pending = make(map[transportrole.SnapshotFetchRequest]*transferArtifact)
+	}
+	if old := cache.pending[request]; old != nil {
+		if err := os.RemoveAll(old.root); err != nil {
+			return transportrole.SnapshotTransferDescription{}, errs.New(errs.Unavailable, "transfer_cleanup_failed", "无法清理旧归档")
+		}
+	}
+	cache.pending[request] = &transferArtifact{root: root, path: archivePath, digest: digest, created: now}
 	keep = true
 	return transportrole.SnapshotTransferDescription{Provider: "restic", SizeBytes: digest.SizeBytes, DigestSHA256: digest.DigestSHA256, TransferMode: transportrole.TransferModeArchiveStream}, nil
 }
@@ -78,27 +89,25 @@ func (s *Store) OpenTransfer(ctx context.Context, offer transportrole.SnapshotTr
 	if offer.Provider != "restic" || (offer.TransferMode != "" && offer.TransferMode != transportrole.TransferModeArchiveStream) {
 		return nil, errs.New(errs.Precondition, "restic_archive_mode_required", "restic 传输需要 archive_stream 模式")
 	}
-	key := transferCacheKey(offer.Request)
-	transferArtifactsMu.Lock()
-	cleanupTransferArtifactsLocked(time.Now())
-	artifact := transferArtifacts[key]
-	delete(transferArtifacts, key)
-	transferArtifactsMu.Unlock()
+	if err := s.transfers.clear(time.Now()); err != nil {
+		return nil, err
+	}
+	cache := &s.transfers
+	cache.mu.Lock()
+	artifact := cache.pending[offer.Request]
+	if artifact == nil || artifact.digest.SizeBytes != offer.SizeBytes || artifact.digest.DigestSHA256 != offer.DigestSHA256 {
+		cache.mu.Unlock()
+		return nil, errs.New(errs.Conflict, "transfer_artifact_mismatch", "传输归档与授权中的摘要不一致")
+	}
+	delete(cache.pending, offer.Request)
+	cache.mu.Unlock()
 	if ctx != nil {
 		select {
 		case <-ctx.Done():
-			if artifact != nil {
-				_ = os.RemoveAll(artifact.root)
-			}
+			_ = os.RemoveAll(artifact.root)
 			return nil, errs.New(errs.Cancelled, "restic_transfer_cancelled", "快照传输已取消")
 		default:
 		}
-	}
-	if artifact == nil || artifact.digest.SizeBytes != offer.SizeBytes || artifact.digest.DigestSHA256 != offer.DigestSHA256 {
-		if artifact != nil {
-			_ = os.RemoveAll(artifact.root)
-		}
-		return nil, errs.New(errs.Conflict, "transfer_artifact_mismatch", "传输归档与授权中的摘要不一致")
 	}
 	f, err := os.Open(artifact.path)
 	if err != nil {
@@ -143,7 +152,14 @@ func (s *Store) ImportTransferWithWork(ctx context.Context, offer transportrole.
 		}
 		return transportrole.SnapshotFetchReceipt{}, errs.New(errs.InvalidInput, "transfer_archive_invalid", "快照传输归档校验失败")
 	}
+	if err := verifyTransferRevision(ctx, root, offer.Request.Revision); err != nil {
+		return transportrole.SnapshotFetchReceipt{}, err
+	}
 	info, err := s.Push(ctx, offer.Request.Workspace, root, snapshot.SnapMeta{Workspace: offer.Request.Workspace, Snapshot: offer.Request.Snapshot, Kind: "plain"}, w)
+	// 另一实例可能已经导入同号快照。只复用经还原核对的同一版本。
+	if err != nil && errs.Normalize(err).Reason == "snapshot_exists" {
+		info, err = s.verifiedTransferSnapshot(ctx, offer.Request)
+	}
 	if err != nil {
 		return transportrole.SnapshotFetchReceipt{}, err
 	}
@@ -298,22 +314,44 @@ type transferArtifact struct {
 	created    time.Time
 }
 
-var transferArtifactsMu sync.Mutex
-var transferArtifacts = map[string]*transferArtifact{}
+// 压缩包摘要只确认传输字节。入库前还要确认内容属于请求的快照版本。
+func verifyTransferRevision(ctx context.Context, root, expected string) error {
+	revision, err := snapshot.ContentRevision(ctx, root)
+	if err != nil {
+		return errs.Wrap(err, errs.Unavailable, "snapshot_transfer_revision_unavailable", "无法核对传输目录版本")
+	}
+	if revision != expected {
+		return errs.New(errs.Conflict, "snapshot_transfer_revision_mismatch", "传输目录与登记的快照版本不一致")
+	}
+	return nil
+}
+
+// 暂存归档归属于产生它的 Store，同名项目不能互相消耗授权。
+type transferCache struct {
+	mu      sync.Mutex
+	pending map[transportrole.SnapshotFetchRequest]*transferArtifact
+}
 
 const transferArtifactTTL = 30 * time.Minute
 
-func cleanupTransferArtifactsLocked(now time.Time) {
-	for key, artifact := range transferArtifacts {
-		if now.Sub(artifact.created) >= transferArtifactTTL {
-			_ = os.RemoveAll(artifact.root)
-			delete(transferArtifacts, key)
+// 关闭仓库时传零值，清理尚未领取的全部归档。
+func (c *transferCache) clear(now time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var result error
+	for key, artifact := range c.pending {
+		if now.IsZero() || now.Sub(artifact.created) >= transferArtifactTTL {
+			if err := os.RemoveAll(artifact.root); err != nil {
+				result = errors.Join(result, err)
+				continue
+			}
+			delete(c.pending, key)
 		}
 	}
-}
-
-func transferCacheKey(r transportrole.SnapshotFetchRequest) string {
-	return r.Workspace + "\x00" + r.Snapshot + "\x00" + r.Revision + "\x00" + r.SourceNode + "\x00" + r.TargetNode
+	if result != nil {
+		return errs.Wrap(result, errs.Unavailable, "transfer_cleanup_failed", "无法清理暂存归档")
+	}
+	return nil
 }
 
 type transferReadCloser struct {
@@ -326,4 +364,45 @@ func (r *transferReadCloser) Close() error {
 	err := r.ReadCloser.Close()
 	r.once.Do(r.cleanup)
 	return err
+}
+
+// VerifiedLocalTransfer 只核对本地不可变对象。缺失允许正常取件，已有对象冲突必须交给原任务对账。
+func (s *Store) VerifiedLocalTransfer(ctx context.Context, in transportrole.SnapshotFetchRequest) (transportrole.SnapshotFetchReceipt, bool, error) {
+	var empty transportrole.SnapshotFetchReceipt
+	if err := in.Validate(); err != nil {
+		return empty, false, err
+	}
+	repo, err := s.repository(in.Workspace)
+	if err != nil || isRemoteRepository(repo.Path) {
+		return empty, false, err
+	}
+	if _, err := os.Stat(filepath.Join(repo.Path, "config")); os.IsNotExist(err) {
+		return empty, false, nil
+	} else if err != nil {
+		return empty, false, err
+	}
+	info, err := s.verifiedTransferSnapshot(ctx, in)
+	if err != nil {
+		if errs.Normalize(err).Reason == "snapshot_not_found" {
+			return empty, false, nil
+		}
+		return empty, false, err
+	}
+	return transportrole.SnapshotFetchReceipt{Workspace: in.Workspace, Snapshot: in.Snapshot, Revision: in.Revision, SourceNode: in.SourceNode, TargetNode: in.TargetNode, Provider: "restic", ArtifactRef: info.NativeID, FetchedAt: time.Now().UTC()}, true, nil
+}
+
+func (s *Store) verifiedTransferSnapshot(ctx context.Context, in transportrole.SnapshotFetchRequest) (snapshot.SnapInfo, error) {
+	info, err := s.Observe(ctx, in.Workspace, in.Snapshot)
+	if err != nil {
+		return snapshot.SnapInfo{}, err
+	}
+	root, err := os.MkdirTemp("", "unimi-restic-existing-")
+	if err != nil {
+		return snapshot.SnapInfo{}, err
+	}
+	defer os.RemoveAll(root)
+	if err := s.RestoreNative(ctx, in.Workspace, info.NativeID, root); err != nil {
+		return snapshot.SnapInfo{}, err
+	}
+	return info, verifyTransferRevision(ctx, root, in.Revision)
 }

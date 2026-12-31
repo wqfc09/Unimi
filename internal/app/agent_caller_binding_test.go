@@ -47,9 +47,9 @@ func TestClientKeyHTTPRejectsAgentCallerClaim(t *testing.T) {
 }
 
 func TestAgentCallerCannotBypassPrivateCopyThroughHostTools(t *testing.T) {
-	policy := apiKeyExecutionPolicy{base: scopeTestPolicy{}}
+	policy := apiKeyExecutionPolicy{base: scopeTestPolicy{}, checkAgent: func(context.Context, authz.Request) error { return nil }}
 	agentCtx := authz.WithPrincipal(context.Background(), authz.Principal{ID: "prn_fixture", Client: "cli_fixture", AgentThread: "thr_fixture", TokenHash: "verified-token"})
-	for _, operation := range []string{"fs.read", "fs.write", "exec.run", "snapshot.restore"} {
+	for _, operation := range []string{"fs.read", "fs.write", "exec.run", "snapshot.restore", "workspace.list"} {
 		err := policy.Check(agentCtx, authz.Request{Operation: operation, Risk: op.RiskWrite, Resources: []string{"ws_fixture"}})
 		if err == nil || errs.Normalize(err).Reason != "agent_private_workspace_required" {
 			t.Fatalf("Agent取得宿主入口%s: %v", operation, err)

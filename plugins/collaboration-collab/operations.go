@@ -64,9 +64,14 @@ type InboxMessage struct {
 }
 
 func (m *Module) send(ctx context.Context, args any, _ host.WorkHandle) (any, error) {
-	principal, err := m.principal(ctx)
+	caller, err := m.caller(ctx)
 	if err != nil {
 		return nil, err
+	}
+	principal := caller.Principal
+	var thread *string
+	if caller.AgentThread != "" {
+		thread = &caller.AgentThread
 	}
 	in := args.(SendInput)
 	to := in.To
@@ -92,13 +97,13 @@ func (m *Module) send(ctx context.Context, args any, _ host.WorkHandle) (any, er
 	messageID := string(ids.NewInboxMessage())
 	var result InboxMessage
 	if err := m.store.Tx(ctx, func(tx host.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO p_inbox_message(id,to_ref,from_ref,thread_ref,kind,body,created_at) VALUES(?,?,?,NULL,'decision_request',?,?)`, messageID, to, principal, string(body), now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO p_inbox_message(id,to_ref,from_ref,thread_ref,kind,body,created_at) VALUES(?,?,?,?,'decision_request',?,?)`, messageID, to, principal, thread, string(body), now); err != nil {
 			return storageError(err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO p_inbox_receipt(message,recipient) VALUES(?,?)`, messageID, to); err != nil {
 			return storageError(err)
 		}
-		result = InboxMessage{ID: messageID, ToRef: to, FromRef: principal, Kind: "decision_request", Body: in.Body, CreatedAt: now}
+		result = InboxMessage{ID: messageID, ToRef: to, FromRef: principal, ThreadRef: thread, Kind: "decision_request", Body: in.Body, CreatedAt: now}
 		return nil
 	}); err != nil {
 		return nil, err

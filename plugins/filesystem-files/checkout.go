@@ -235,7 +235,8 @@ func (m *CheckoutManager) checkout(ctx context.Context, in CheckoutRequest, w ho
 	if workspaceData.State != "active" {
 		return CheckoutRecord{}, errs.New(errs.Precondition, "workspace_inactive", "只能为活动工作区创建取件副本")
 	}
-	if (workspaceData.Kind != "" && workspaceData.Kind != "plain") || (workspaceData.SourceKind != "" && workspaceData.SourceKind != "local") {
+	remoteSource := allowRemote && m.node != "" && workspace.Node != "" && workspace.Node != m.node && workspaceData.SourceKind == "remote"
+	if (workspaceData.Kind != "" && workspaceData.Kind != "plain") || (workspaceData.SourceKind != "" && workspaceData.SourceKind != "local" && !remoteSource) {
 		return CheckoutRecord{}, errs.New(errs.Precondition, "checkout_workspace_kind_unsupported", "当前取件只支持本机 plain 工作区")
 	}
 	if len(workspaceData.LocalDirs) != 0 {

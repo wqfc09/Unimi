@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "extract": {
+      "description": "text 读取一个元素的可见文本，count 统计匹配元素个数",
+      "enum": [
+        "text",
+        "count"
+      ],
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "selector": {
+      "description": "需要读取的元素，优先指定小范围",
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+    },
+    "steps": {
+      "description": "在同一次临时浏览器会话中依次执行",
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "enum": [
+              "click",
+              "fill",
+              "press",
+              "wait"
+            ],
+            "type": "string"
+          },
+          "selector": {
+            "description": "Playwright 定位器，须唯一定位目标元素",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "value": {
+            "description": "fill 的非空文字或 press 的按键名",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "selector"
+        ],
+        "type": "object"
+      },
+      "maxItems": 12,
+      "type": "array"
+    },
+    "url": {
+      "description": "目标节点可访问的 HTTP(S) 网页",
+      "maxLength": 4096,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "url",
+    "selector",
+    "extract"
+  ],
+  "title": "plugins_browser_PlaywrightInput",
+  "type": "object"
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "description": "环境绑定 ID",
+      "type": "string"
+    },
+    "steps": {
+      "description": "按顺序执行的工具和参数",
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "additionalProperties": {},
+            "description": "工具参数，绑定 ID 自动注入",
+            "type": "object"
+          },
+          "tool": {
+            "description": "可批量执行的外部工具名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "args"
+        ],
+        "type": "object"
+      },
+      "maxItems": 12,
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "steps"
+  ],
+  "title": "plugins_unimi_tools_BatchInput",
+  "type": "object"
+}

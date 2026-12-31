@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/wqfc09/unimi/core/contract/host"
 	"io/fs"
 	"net/url"
 	"os"
@@ -24,8 +25,10 @@ import (
 	agentplugin "github.com/wqfc09/unimi/plugins/agent"
 	"github.com/wqfc09/unimi/plugins/collaboration-collab"
 	computeruse "github.com/wqfc09/unimi/plugins/computer-use"
+	"github.com/wqfc09/unimi/plugins/development"
 	execplugin "github.com/wqfc09/unimi/plugins/execution-exec"
 	"github.com/wqfc09/unimi/plugins/filesystem-files"
+	"github.com/wqfc09/unimi/plugins/runtime-agent-env/cloud"
 )
 
 // newScopePreparer 在组装层把具体插件输入转换成可信授权范围。
@@ -52,6 +55,23 @@ func newScopePreparer(state *store.Store, resources *resource.Manager, workspace
 			}
 			return native, err
 		}
+		workspaceFile := func(input, workspace string) (string, error) {
+			if workspace == "" {
+				return filePath(input)
+			}
+			if !fs.ValidPath(input) || strings.ContainsAny(input, "\\:\x00") {
+				return "", errs.New(errs.InvalidInput, "invalid_workspace_path", "工作区需要相对路径")
+			}
+			resolved, err := resources.Resolve(ctx, input, workspace)
+			if err != nil {
+				return "", err
+			}
+			if remote && (def.Name == "fs.read" || def.Name == "fs.write" || def.Name == "fs.edit" || def.Name == "fs.excerpt") && input != "." && resolved.RelativePath != input {
+				return "", errs.New(errs.PermissionDenied, "workspace_link_denied", "跨节点操作须使用文件的真实工作区相对路径")
+			}
+			setScope(resolved.Workspace.ID)
+			return filepath.Join(resolved.Workspace.SourcePath, filepath.FromSlash(input)), nil
+		}
 		workScope := func(id string) error {
 			var workspace, owner string
 			err := state.DB().QueryRowContext(ctx, `SELECT COALESCE(workspace,''),COALESCE(principal,'') FROM work WHERE id=?`, id).Scan(&workspace, &owner)
@@ -61,8 +81,8 @@ func newScopePreparer(state *store.Store, resources *resource.Manager, workspace
 			if err != nil {
 				return err
 			}
-			if token && owner != authz.Identity(ctx).ID {
-				return errs.New(errs.PermissionDenied, "work_owner_required", "令牌不能访问其他用户的任务")
+			if restricted && owner != authz.Identity(ctx).ID {
+				return errs.New(errs.PermissionDenied, "work_owner_required", "不能访问其他主体的任务")
 			}
 			if restricted && workspace == "" {
 				return errs.New(errs.PermissionDenied, "work_scope_unavailable", "原任务没有可授权的工作区归属")
@@ -195,6 +215,13 @@ func newScopePreparer(state *store.Store, resources *resource.Manager, workspace
 		case agentplugin.IdentityInput:
 			setScope(in.Workspace)
 
+		case collab.SendInput:
+			// 仅受管线程从可信来源取得本次工作区，普通令牌和远端仍不能代用户发信。
+			if caller := authz.Identity(ctx); caller.AgentThread != "" && !remote {
+				err = agentScope(caller.AgentThread, "", "")
+			} else if restricted {
+				err = remoteScopeUnavailable()
+			}
 		case collab.ListInput, collab.AckInput:
 			if caller := authz.Identity(ctx); caller.AgentThread != "" {
 				err = agentScope(caller.AgentThread, "", "")
@@ -208,20 +235,47 @@ func newScopePreparer(state *store.Store, resources *resource.Manager, workspace
 			if remote || !authz.Identity(ctx).Access.Owner || authz.Identity(ctx).AgentThread != "" {
 				err = errs.New(errs.PermissionDenied, "desktop_owner_required", "桌面访问需要节点用户的授权")
 			}
+		case host.BoundInput, cloud.StatusInput, cloud.SetInput, cloud.InspectInput, cloud.AdminCancelInput, cloud.ContextInput, cloud.SearchInput, cloud.DescribeInput, cloud.SkillInput,
+			development.ContextInput, development.ReadInput, development.ProposeInput, development.DecisionInput:
+			// 入口机按节点令牌授权，实际工作区由插件固定并在文件节点重新核权。
+			if remote {
+				err = remoteScopeUnavailable()
+			}
+		case restoreFileInput:
+			setScope(in.Target)
+		case workspaceCatalogInput:
+			var items []workspaceItem
+			items, err = visibleWorkspaces(ctx, state)
+			for _, item := range items {
+				prepared.Resources = append(prepared.Resources, item.Workspace)
+			}
+			prepared.Args = workspaceCatalogInput{items: items}
 		case files.StatInput:
-			in.Path, err = filePath(in.Path)
+			in.Path, err = workspaceFile(in.Path, in.Workspace)
 			prepared.Args = in
 		case files.ListInput:
-			in.Path, err = filePath(in.Path)
+			in.Path, err = workspaceFile(in.Path, in.Workspace)
+			prepared.Args = in
+		case files.EditInput:
+			in.Path, err = workspaceFile(in.Path, in.Workspace)
+			prepared.Args = in
+		case files.ExcerptInput:
+			in.Path, err = workspaceFile(in.Path, in.Workspace)
 			prepared.Args = in
 		case files.ReadInput:
-			in.Path, err = filePath(in.Path)
+			in.Path, err = workspaceFile(in.Path, in.Workspace)
 			prepared.Args = in
 		case files.SearchInput:
 			in.Path, err = filePath(in.Path)
 			prepared.Args = in
+		case files.TransferReadInput:
+			in.Path, err = workspaceFile(in.Path, in.Workspace)
+			prepared.Args = in
+		case files.TransferWriteInput:
+			in.Path, err = workspaceFile(in.Path, in.Workspace)
+			prepared.Args = in
 		case files.WriteInput:
-			in.Path, err = filePath(in.Path)
+			in.Path, err = workspaceFile(in.Path, in.Workspace)
 			prepared.Args = in
 		case resource.PathInput:
 			var resolved resource.Resolved
@@ -243,6 +297,8 @@ func newScopePreparer(state *store.Store, resources *resource.Manager, workspace
 		case resource.SnapshotLocationInput:
 			setScope(in.Workspace)
 		case resource.SnapshotCopyInput:
+			setScope(in.Workspace)
+		case snapshotLookup:
 			setScope(in.Workspace)
 		case transportrole.SnapshotFetchRequest:
 			// snapshot.fetch 是来源节点上的内部取件操作；它仍需把
@@ -375,6 +431,8 @@ func newScopePreparer(state *store.Store, resources *resource.Manager, workspace
 					err = errs.New(errs.NotFound, "operation_not_found", "找不到操作")
 				} else if err == nil && owner != authz.Identity(ctx).ID {
 					err = errs.New(errs.PermissionDenied, "operation_owner_required", "不能读取其他主体的操作状态")
+				} else if err == nil && in.Workspace != "" && in.Workspace != workspace {
+					err = errs.New(errs.PermissionDenied, "operation_workspace_mismatch", "原操作与工作区不一致")
 				} else if err == nil && workspace == "" {
 					err = remoteScopeUnavailable()
 				}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "category": {
+      "description": "任务类别，省略时跨类别查找",
+      "type": "string"
+    },
+    "id": {
+      "description": "环境绑定 ID",
+      "type": "string"
+    },
+    "query": {
+      "description": "匹配工具名、插件、技能与标签，空格分隔多个关键词",
+      "maxLength": 256,
+      "type": "string"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "title": "plugins_runtime_agent_env_cloud_SearchInput",
+  "type": "object"
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "tool": {
+      "description": "env_search 返回的工具名",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "tool"
+  ],
+  "title": "plugins_runtime_agent_env_cloud_DescribeInput",
+  "type": "object"
+}

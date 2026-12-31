@@ -26,11 +26,13 @@ const (
 
 // StatInput 是 fs.stat 的参数。
 type StatInput struct {
-	Path string `json:"path" doc:"配置根目录内的相对路径，或属于配置根目录的本机绝对路径" min:"1"`
+	Workspace string `json:"workspace,omitempty" doc:"指定已登记工作区时，路径相对于该根"`
+	Path      string `json:"path" doc:"配置根目录内的相对路径，或属于配置根目录的本机绝对路径" min:"1"`
 }
 
 // ListInput 是 fs.list 的参数。
 type ListInput struct {
+	Workspace string `json:"workspace,omitempty" doc:"指定已登记工作区时，路径相对于该根"`
 	Path      string `json:"path" doc:"要列举的根目录内目录" min:"1"`
 	Recursive bool   `json:"recursive,omitempty" doc:"是否递归列举子目录"`
 }
@@ -43,6 +45,7 @@ type ReadRange struct {
 
 // ReadInput 是 fs.read 的参数。
 type ReadInput struct {
+	Workspace  string     `json:"workspace,omitempty" doc:"指定已登记工作区时，路径相对于该根"`
 	Path       string     `json:"path" doc:"要读取的根目录内普通文件" min:"1"`
 	Range      *ReadRange `json:"range,omitempty" doc:"可选的 UTF-8 文本字节范围"`
 	Encoding   string     `json:"encoding,omitempty" doc:"文本编码；当前支持 utf-8" enum:"utf-8,UTF-8" default:"utf-8"`
@@ -74,6 +77,7 @@ type SearchInput struct {
 
 // WriteInput 是 fs.write 的参数；if_revision 必填，空字符串只表示目标当前不存在。
 type WriteInput struct {
+	Workspace  string `json:"workspace,omitempty" doc:"指定已登记工作区时，路径相对于该根"`
 	Path       string `json:"path" doc:"要写入的根目录内普通文件" min:"1"`
 	Content    string `json:"content" doc:"有效 UTF-8 文本，最多 1 MiB" max:"1048576"`
 	IfRevision string `json:"if_revision" doc:"必须传入刚读取到的 revision；新文件使用空字符串"`
@@ -201,21 +205,28 @@ func (m *Module) handleRead(ctx context.Context, args any, _ host.WorkHandle) (a
 		}
 		content = []byte(strings.Join(lines[start:end], "\n"))
 	}
-	if err := contextError(ctx); err != nil {
+	if err := m.verifyReadRevision(ctx, input.Path, info.Revision); err != nil {
 		return nil, err
-	}
-	currentReader, current, err := m.Open(ctx, input.Path)
-	if err != nil {
-		if standard, ok := err.(*errs.Error); ok && standard.Code == errs.NotFound {
-			return nil, conflict()
-		}
-		return nil, err
-	}
-	_ = currentReader.Close()
-	if current.Revision != info.Revision {
-		return nil, conflict()
 	}
 	return ReadOutput{Content: string(content), Revision: info.Revision, ServedFrom: "local"}, nil
+}
+
+func (m *Module) verifyReadRevision(ctx context.Context, filePath, revision string) error {
+	if err := contextError(ctx); err != nil {
+		return err
+	}
+	currentReader, current, err := m.Open(ctx, filePath)
+	if err != nil {
+		if standard, ok := err.(*errs.Error); ok && standard.Code == errs.NotFound {
+			return conflict()
+		}
+		return err
+	}
+	_ = currentReader.Close()
+	if current.Revision != revision {
+		return conflict()
+	}
+	return nil
 }
 
 func (m *Module) handleReadBatch(ctx context.Context, args any, _ host.WorkHandle) (any, error) {

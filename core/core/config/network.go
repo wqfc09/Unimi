@@ -29,10 +29,14 @@ type Listen struct {
 
 // PeerRoute 是持久化的对端路线，取代进程内的 --peer。
 type PeerRoute struct {
-	Node     string `json:"node" toml:"node"`
-	Route    string `json:"route" toml:"route"`
-	URL      string `json:"url" toml:"url"`
-	Priority int    `json:"priority" toml:"priority"`
+	ProxyOnly     bool     `json:"proxy_only,omitempty" toml:"proxy_only"`
+	Traffic       []string `json:"traffic,omitempty" toml:"traffic"`
+	Proxy         string   `json:"proxy,omitempty" toml:"proxy"`
+	KeepConnected bool     `json:"keep_connected,omitempty" toml:"keep_connected"`
+	Node          string   `json:"node" toml:"node"`
+	Route         string   `json:"route" toml:"route"`
+	URL           string   `json:"url" toml:"url"`
+	Priority      int      `json:"priority" toml:"priority"`
 }
 
 // MCPClient 登记聊天客户端的精确回调和可选密钥摘要。权限由授权用户决定。
@@ -46,6 +50,7 @@ type MCPClient struct {
 
 // network 是 store_config_revision.network_json 的持久化形状。
 type network struct {
+	Topology   Topology    `json:"topology"`
 	Listen     Listen      `json:"listen"`
 	Peers      []PeerRoute `json:"peers"`
 	MCPClients []MCPClient `json:"mcp_clients,omitempty"`
@@ -114,6 +119,7 @@ func checkNetwork(node string, listen Listen, peers []PeerRoute) error {
 		}
 	}
 	seen := map[string]bool{}
+	first := map[string]PeerRoute{}
 	for i, peer := range peers {
 		field := "peers[" + strconv.Itoa(i) + "]"
 		if kind, _, err := ids.Parse(peer.Node); err != nil || kind != ids.KindNode {
@@ -122,16 +128,67 @@ func checkNetwork(node string, listen Listen, peers []PeerRoute) error {
 		if peer.Node == node {
 			return invalid(field+".node", "invalid_config_value", "对端不能是本节点")
 		}
+		if prev, ok := first[peer.Node]; ok {
+			if peer.ProxyOnly || prev.ProxyOnly {
+				return invalid(field, "proxy_only_conflict", "仅代理节点不能配置备用或回连线路")
+			}
+			if (prev.Traffic == nil) != (peer.Traffic == nil) {
+				return invalid(field+".traffic", "incomplete_traffic_policy", "同一节点的每条线路都须明确允许的流量")
+			}
+		} else {
+			first[peer.Node] = peer
+		}
+		if peer.ProxyOnly && peer.Proxy == "" {
+			return invalid(field+".proxy_only", "proxy_required", "仅代理节点须指定本机 SOCKS5")
+		}
+		if peer.Traffic != nil {
+			if len(peer.Traffic) == 0 {
+				return invalid(field+".traffic", "invalid_traffic", "线路须指定允许的流量")
+			}
+			for j, class := range peer.Traffic {
+				if (class != "control" && class != "fetch" && class != "bulk") || slices.Contains(peer.Traffic[:j], class) {
+					return invalid(field+".traffic", "invalid_traffic", "允许的流量为 control、fetch、bulk，不能重复")
+				}
+			}
+		}
 		switch peer.Route {
-		case "direct":
+		case "direct", "lan", "mesh":
+		case "reverse":
+			if peer.Proxy != "" || peer.URL != "" || peer.KeepConnected || peer.Priority != 0 || seen[peer.Node+" reverse"] {
+				return invalid(field, "invalid_reverse_route", "反向路由仅指定节点，不能重复或附带地址、代理、保活与优先级")
+			}
+			seen[peer.Node+" reverse"] = true
+			continue
 		case "tailscale", "cloudflare":
-			return errs.New(errs.InvalidInput, "unsupported_config_value", "该传输插件尚未实现，当前只支持 direct").With("field", field+".route")
+			return errs.New(errs.InvalidInput, "unsupported_config_value", "该传输插件尚未实现，当前支持 direct、lan、mesh 与 reverse").With("field", field+".route")
 		default:
-			return invalid(field+".route", "invalid_config_value", "route 须为 direct、tailscale 或 cloudflare")
+			return invalid(field+".route", "invalid_config_value", "route 须为 direct、lan、mesh 或 reverse")
 		}
 		parsed, err := url.Parse(peer.URL)
 		if err != nil || parsed.Scheme != "wss" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || !strings.HasSuffix(parsed.Path, "/node") {
 			return invalid(field+".url", "invalid_config_value", "对端地址须为 wss://主机:端口/node")
+		}
+		if peer.Proxy != "" {
+			proxy, err := url.Parse(peer.Proxy)
+			if peer.ProxyOnly && (err != nil || proxy.Scheme != "socks5" && proxy.Scheme != "socks5h" || !net.ParseIP(proxy.Hostname()).IsLoopback()) {
+				return invalid(field+".proxy", "local_socks_required", "仅代理节点须指定回环 IP 的 SOCKS5")
+			}
+			if peer.Route != "direct" || err != nil || proxy.Hostname() == "" || (proxy.Scheme != "http" && proxy.Scheme != "socks5" && proxy.Scheme != "socks5h") || proxy.User != nil || proxy.Path != "" || proxy.RawQuery != "" || proxy.Fragment != "" || proxy.ForceQuery || !validProxyPort(proxy.Port()) {
+				return invalid(field+".proxy", "invalid_config_value", "仅 direct 可指定无凭据的 HTTP 或 SOCKS5 代理，须包含端口")
+			}
+		}
+		if peer.Route == "lan" {
+			name := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+			ip, err := netip.ParseAddr(name)
+			if !strings.HasSuffix(name, ".local") && (err != nil || !ip.IsPrivate()) {
+				return invalid(field+".url", "invalid_config_value", "LAN 需要私网地址或已知的 .local 主机名")
+			}
+		}
+		if peer.Route == "mesh" {
+			ip, err := netip.ParseAddr(parsed.Hostname())
+			if err != nil || !ip.IsPrivate() && !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
+				return invalid(field+".url", "invalid_config_value", "Mesh 需要明确的覆盖网络私网地址")
+			}
 		}
 		if peer.Priority < 0 {
 			return invalid(field+".priority", "invalid_config_value", "priority 不能为负")
@@ -151,6 +208,9 @@ func (v Values) PeerCandidates() map[string][]string {
 	slices.SortStableFunc(sorted, func(a, b PeerRoute) int { return a.Priority - b.Priority })
 	out := map[string][]string{}
 	for _, peer := range sorted {
+		if peer.Route == "reverse" {
+			continue
+		}
 		out[peer.Node] = append(out[peer.Node], peer.URL)
 	}
 	return out
@@ -182,4 +242,9 @@ func checkMCPClients(clients []MCPClient) error {
 		}
 	}
 	return nil
+}
+
+func validProxyPort(raw string) bool {
+	port, err := strconv.ParseUint(raw, 10, 16)
+	return err == nil && port > 0
 }

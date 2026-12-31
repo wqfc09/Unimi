@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"time"
 
 	"github.com/wqfc09/unimi/core/contract/op"
 )
@@ -11,6 +12,12 @@ type Prepared struct {
 	Args      any
 	Resources []string
 	Workspace string
+	// 远程绑定的后台操作按可信来源隔离。上下文仅附加已验证的授权信息。
+	WorkScope   string
+	WorkContext context.Context
+	PersistPlan bool
+	// 长任务内已授权的同步子步骤单独使用执行期限。
+	WorkStepTimeout time.Duration
 }
 
 // Preparer 由组装层提供；Core 不依赖插件参数类型。

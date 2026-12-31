@@ -28,16 +28,16 @@ type LocalAuthenticator struct {
 
 // NewLocalAuthenticator 在一个事务中建立或复用本节点的本机客户端绑定。
 func NewLocalAuthenticator(ctx context.Context, state *store.Store, node string) (*LocalAuthenticator, error) {
-	var client string
+	var client, bound string
 	err := state.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,revoked_at FROM authz_client WHERE auth_kind='local' AND label=?`, "unimi-cli@"+node)
+		rows, err := tx.QueryContext(ctx, `SELECT id,principal,revoked_at FROM authz_client WHERE auth_kind='local' AND label=?`, "unimi-cli@"+node)
 		if err != nil {
 			return err
 		}
 		var revoked sql.NullInt64
 		var count int
 		for rows.Next() {
-			if err := rows.Scan(&client, &revoked); err != nil {
+			if err := rows.Scan(&client, &bound, &revoked); err != nil {
 				rows.Close()
 				return err
 			}
@@ -49,13 +49,6 @@ func NewLocalAuthenticator(ctx context.Context, state *store.Store, node string)
 		if count > 1 {
 			return errs.New(errs.Precondition, "local_client_ambiguous", "本节点存在多个本机客户端绑定")
 		}
-		if count == 1 {
-			if revoked.Valid {
-				return errs.New(errs.PermissionDenied, "local_client_revoked", "本机客户端已撤销")
-			}
-			return nil
-		}
-
 		var total, owners int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*),count(CASE WHEN is_owner=1 THEN 1 END) FROM authz_principal`).Scan(&total, &owners); err != nil {
 			return err
@@ -73,6 +66,15 @@ func NewLocalAuthenticator(ctx context.Context, state *store.Store, node string)
 			}
 		default:
 			return errs.New(errs.Precondition, "local_principal_ambiguous", "需要为本机客户端明确绑定用户；当前没有唯一主人")
+		}
+		if count == 1 {
+			if revoked.Valid {
+				return errs.New(errs.PermissionDenied, "local_client_revoked", "本机客户端已撤销")
+			}
+			if bound != principal {
+				return errs.New(errs.PermissionDenied, "local_owner_required", "本机客户端未绑定当前主机所有者")
+			}
+			return nil
 		}
 		client = string(ids.NewClient())
 		_, err = tx.ExecContext(ctx, `INSERT INTO authz_client(id,principal,label,auth_kind,run_profile,created_at) VALUES(?,?,?,'local','default',?)`, client, principal, "unimi-cli@"+node, time.Now().UnixMilli())
@@ -99,6 +101,9 @@ func (a *LocalAuthenticator) authenticate(ctx context.Context) (authz.Principal,
 	}
 	if err != nil {
 		return authz.Principal{}, errs.Wrap(err, errs.Unavailable, "authentication_unavailable", "无法读取本机客户端身份")
+	}
+	if !principal.Access.Owner {
+		return authz.Principal{}, errs.New(errs.PermissionDenied, "local_owner_required", "本机客户端需要主机所有者身份")
 	}
 	switch profile {
 	case "default":

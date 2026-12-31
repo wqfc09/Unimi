@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "command": {
+      "description": "后台运行 Bash，执行节点限时默认 5 分钟，SSH 断线继续运行。重试同一请求须使用原幂等键",
+      "minLength": 1,
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "command"
+  ],
+  "title": "plugins_unimi_tools_RunInput",
+  "type": "object"
+}

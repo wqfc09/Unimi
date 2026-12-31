@@ -67,7 +67,7 @@ func TestSchemaAndAtomicRollback(t *testing.T) {
 	if err := rows.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if len(tables) != 41 || !tables["sync_peer"] || !tables["sync_peer_resource"] || !tables["sync_remote_cursor"] || !tables["sync_remote_sent"] || !tables["sync_resource_version"] || !tables["authz_sync_delegation"] || !tables["agent_notification_cursor"] || !tables["authz_review"] || !tables["authz_node_delegation"] || !tables["authz_workspace_delegation"] || !tables["pairing_invitation"] || !tables["res_replica_baseline"] || !tables["res_replica"] || !tables["res_replica_lease"] || !tables["res_replica_artifact"] {
+	if len(tables) != 43 || !tables["work_stream"] || !tables["work_plan"] || !tables["sync_peer"] || !tables["sync_peer_resource"] || !tables["sync_remote_cursor"] || !tables["sync_remote_sent"] || !tables["sync_resource_version"] || !tables["authz_sync_delegation"] || !tables["agent_notification_cursor"] || !tables["authz_review"] || !tables["authz_node_delegation"] || !tables["authz_workspace_delegation"] || !tables["pairing_invitation"] || !tables["res_replica_baseline"] || !tables["res_replica"] || !tables["res_replica_lease"] || !tables["res_replica_artifact"] {
 		t.Fatalf("Core tables: %v", tables)
 	}
 	var mode string

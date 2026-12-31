@@ -148,7 +148,11 @@ export async function createPiAdapterConfiguration({ t3, environment = process.e
       ...defaultConfig,
       enabled: true,
       binaryPath: defaultConfig.binaryPath || "pi",
-      launchArgs: "",
+      // 只加载本次运行的只读技能。保留 Pi 原生工具和 T3 注入的 MCP。
+      launchArgs: [
+        "--no-approve", "--no-extensions", "--no-prompt-templates", "--no-context-files",
+        "--no-skills", "--skill", JSON.stringify(path.join(path.dirname(configDir), "skills")),
+      ].join(" "),
       customModels: [],
     },
     modelEndpoint: {

@@ -9,7 +9,8 @@ import (
 
 // TraceInput 指定操作调用树的根。
 type TraceInput struct {
-	Op string `json:"op" doc:"完整操作 ID" pattern:"^op_[0-9A-HJKMNP-TV-Z]{26}$"`
+	Workspace string `json:"workspace,omitempty" doc:"核对操作所属工作区"`
+	Op        string `json:"op" doc:"完整操作 ID" pattern:"^op_[0-9A-HJKMNP-TV-Z]{26}$"`
 }
 
 // Definitions 提供操作索引查询，均从持久化事实读取。

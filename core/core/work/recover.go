@@ -84,6 +84,13 @@ func (m *Manager) Recover(ctx context.Context, reconcilers map[string]host.Recon
 			if _, err := tx.ExecContext(ctx, `UPDATE work_attempt SET state='unknown',ended_at=NULL WHERE work=? AND state IN ('intended','started')`, record.ID); err != nil {
 				return err
 			}
+			// 只有在执行流程中被重启打断的计划可以接回。原本就是 unknown 的任务保留原资格。
+			switch State(current.State) {
+			case Accepted, Preparing, Running:
+				if _, err := tx.ExecContext(ctx, `UPDATE work_plan SET recovered=1 WHERE work=?`, current.ID); err != nil {
+					return err
+				}
+			}
 			result := op.Result{Op: current.Op, Err: unknown("reconcile_required")}
 			var evidence *host.Evidence
 			if State(current.State) == Unknown && len(current.Result) > 0 {

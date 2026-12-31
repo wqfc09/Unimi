@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "description": "环境绑定 ID",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "title": "plugins_unimi_tools_ListInput",
+  "type": "object"
+}

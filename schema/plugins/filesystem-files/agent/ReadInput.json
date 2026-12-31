@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "limit": {
+      "description": "最多返回多少行，默认 80 行，合计最多 16 KiB",
+      "maximum": 200,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "offset": {
+      "description": "从第几行开始，起点为 0，翻页使用 next_offset",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "path": {
+      "type": "string"
+    },
+    "query": {
+      "description": "只返回包含这个字面子串的行及行号",
+      "maxLength": 4096,
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "path"
+  ],
+  "title": "plugins_filesystem_files_agent_ReadInput",
+  "type": "object"
+}

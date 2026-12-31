@@ -12,7 +12,6 @@ import (
 	"errors"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -337,25 +336,20 @@ func (c *SecretClient) GetWithRoute(ctx context.Context, targetNode, address, pr
 	if err != nil {
 		return nil, errs.Wrap(err, errs.Unavailable, "secret_client_certificate_failed", "无法准备节点身份凭据")
 	}
-	transport := &http.Transport{
-		Proxy:                  nil,
-		DialContext:            (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
-		TLSHandshakeTimeout:    5 * time.Second,
-		ResponseHeaderTimeout:  10 * time.Second,
-		DisableKeepAlives:      true,
-		MaxResponseHeaderBytes: 8 << 10,
-		TLSClientConfig: &tls.Config{
-			MinVersion:         tls.VersionTLS13,
-			Certificates:       []tls.Certificate{certificate},
-			InsecureSkipVerify: true,
-			VerifyConnection: func(connection tls.ConnectionState) error {
-				if connection.Version >= tls.VersionTLS13 && len(connection.PeerCertificates) > 0 {
-					if peerPublic, ok := publicKeyFromCertificate(connection.PeerCertificates[0]); ok && peerPublic == public {
-						return nil
-					}
+	transport := nodeTransport(nil)
+	transport.DisableKeepAlives = true
+	transport.MaxResponseHeaderBytes = 8 << 10
+	transport.TLSClientConfig = &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		Certificates:       []tls.Certificate{certificate},
+		InsecureSkipVerify: true,
+		VerifyConnection: func(connection tls.ConnectionState) error {
+			if connection.Version >= tls.VersionTLS13 && len(connection.PeerCertificates) > 0 {
+				if peerPublic, ok := publicKeyFromCertificate(connection.PeerCertificates[0]); ok && peerPublic == public {
+					return nil
 				}
-				return errs.New(errs.PermissionDenied, "secret_peer_pin_mismatch", "对端公钥与目标节点的当前信任记录不匹配")
-			},
+			}
+			return errs.New(errs.PermissionDenied, "secret_peer_pin_mismatch", "对端公钥与目标节点的当前信任记录不匹配")
 		},
 	}
 	defer transport.CloseIdleConnections()

@@ -48,7 +48,7 @@ type Authorizer interface {
 	Check(context.Context, Request) error
 }
 
-// LocalPolicy 是私有本机入口的最小策略；尚不提供资源级多用户隔离。
+// LocalPolicy 只允许主人使用本机入口。令牌请求还需由 ScopedPolicy 核对授权范围。
 type LocalPolicy struct{}
 
 type principalKey struct{}
@@ -66,6 +66,9 @@ func (LocalPolicy) Check(ctx context.Context, request Request) error {
 	p := Identity(ctx)
 	if p.ID == "" {
 		return errs.New(errs.PermissionDenied, "principal_required", "需要已验证身份")
+	}
+	if !p.Access.Owner && p.TokenHash == "" {
+		return errs.New(errs.PermissionDenied, "local_owner_required", "本机入口需要主机所有者身份或明确授权")
 	}
 	if request.Risk == op.RiskRead {
 		return nil

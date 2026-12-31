@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/spf13/cobra"
+	"github.com/wqfc09/unimi/core/contract/op"
 	"github.com/wqfc09/unimi/internal/app"
 	"github.com/wqfc09/unimi/internal/wslhelper"
 )
@@ -18,6 +19,12 @@ func registerWSLCommand(root *cobra.Command, home *string) {
 			return err
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(receipt)
+	}})
+	wsl.AddCommand(&cobra.Command{Use: "status", Short: "查询当前 Home 的本机工作区与节点状态", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if err := wslhelper.CheckHome(*home); err != nil {
+			return err
+		}
+		return execute(cmd, *home, op.Request{Name: "local.status", Args: json.RawMessage(`{}`)})
 	}})
 	var imported string
 	serve := &cobra.Command{Use: "serve", Short: "从已导入的副本前台启动当前节点", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {

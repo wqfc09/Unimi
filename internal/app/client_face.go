@@ -37,6 +37,9 @@ const (
 
 // clientFace 持有客户端面各路由共用的依赖。
 type clientFace struct {
+	nodes     *nodeChannels
+	restore   *workspaceRestore
+	terminals *workspaceTerminals
 	chatOAuth *chatOAuth
 	node      string
 	tokens    *authz.Tokens
@@ -73,6 +76,10 @@ func (c *clientFace) mount(mux *face.Mux, mcpHandler, oauthAPI http.Handler) err
 		framing face.Framing
 		handler http.Handler
 	}{
+		{"GET /api/workspaces", face.HTTPJSON, http.HandlerFunc(c.workspaceDirectory)},
+		{"POST /api/workspaces/invoke", face.HTTPJSON, http.HandlerFunc(c.workspaceInvoke)},
+		{"POST /api/workspaces/transfer", face.HTTPJSON, http.HandlerFunc(c.transferFile)},
+		{"POST /api/workspaces/restore", face.HTTPJSON, http.HandlerFunc(c.restoreFile)},
 		{"GET /api/session", face.HTTPJSON, http.HandlerFunc(c.session)},
 		{"GET /api/oauth/grants", face.HTTPJSON, http.HandlerFunc(c.chatGrants)},
 		{"POST /api/oauth/grants/revoke", face.HTTPJSON, http.HandlerFunc(c.revokeChatGrant)},
@@ -88,6 +95,14 @@ func (c *clientFace) mount(mux *face.Mux, mcpHandler, oauthAPI http.Handler) err
 		{"GET /oauth/authorize", face.Static, authorize},
 		{"POST /oauth/authorize", face.HTTPJSON, authorize},
 		{"/", face.Static, web.Handler()},
+	}
+	if c.terminals != nil {
+		if err := mux.MountFunc("POST /api/workspaces/terminal/ticket", face.HTTPJSON, c.workspaceTerminalTicket); err != nil {
+			return err
+		}
+		if err := mux.MountFunc("GET /api/workspaces/terminal/ws", face.TerminalWS, c.workspaceTerminalWS); err != nil {
+			return err
+		}
 	}
 	if mcpHandler != nil {
 		routes = append(routes, struct {
@@ -241,7 +256,11 @@ func (c *clientFace) invoke(w http.ResponseWriter, r *http.Request) {
 		httpjson.WriteResult(w, op.Result{Err: failure}, httpjson.StatusAlwaysOK)
 		return
 	}
-	httpjson.WriteResult(w, c.call(authz.WithPrincipal(r.Context(), principal), request), httpjson.StatusAlwaysOK)
+	ctx := authz.WithPrincipal(r.Context(), principal)
+	if cookie, err := r.Cookie(sessionCookie); err == nil && strings.HasPrefix(cookie.Value, "web.") && len(r.Header.Values("Authorization")) == 0 && c.sameOrigin(r) {
+		ctx = context.WithValue(ctx, developmentOrigin{}, developmentCaller{browser: true})
+	}
+	httpjson.WriteResult(w, c.call(ctx, request), httpjson.StatusAlwaysOK)
 }
 
 func (c *clientFace) logout(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +299,7 @@ func (c *clientFace) setup(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Unimi</title><p>登录链接无效、已使用或已过期。请在本机运行 <code>unimi client login-link</code> 重新获取。</p>`))
 		return
 	}
-	issued, err := c.tokens.Issue(authz.WithPrincipal(r.Context(), issuer), authz.TokenIssueOptions{
+	issued, err := c.tokens.IssueBrowser(authz.WithPrincipal(r.Context(), issuer), authz.TokenIssueOptions{
 		Label:      "浏览器会话 " + time.Now().UTC().Format("2006-01-02 15:04Z"),
 		RunProfile: "default",
 		Scopes:     []authz.TokenScope{{Node: c.node, Risk: []op.Risk{op.RiskRead, op.RiskWrite, op.RiskExec}}},

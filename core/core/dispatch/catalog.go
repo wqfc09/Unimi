@@ -56,22 +56,41 @@ func (d *Dispatcher) catalog(ctx context.Context, query string) ([]op.Descriptio
 			}
 			return nil, err
 		}
-		schema := map[string]any{"type": "object", "properties": map[string]any{}}
-		if def.Input != nil {
-			typ := reflect.TypeOf(def.Input)
-			for typ.Kind() == reflect.Pointer {
-				typ = typ.Elem()
-			}
-			var err error
-			schema, err = inputSchema(typ)
-			if err != nil {
-				return nil, err
-			}
+		desc, err := describe(def)
+		if err != nil {
+			return nil, err
 		}
-		result = append(result, op.Description{Name: def.Name, ExternalName: op.ExternalToolName(def.Name), Summary: def.Summary, Risk: def.Risk, Mode: def.Mode, Idempotency: def.Idempotency, Visibility: def.Visibility, InputSchema: schema, InvocationCheckNeeded: true, ResourceCheckNeeded: def.Resource != nil})
+		result = append(result, desc)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, nil
+}
+
+// RegisteredDescription 供组装层读取指定插件的公开声明。调用权限仍由派发流水线核验。
+func (d *Dispatcher) RegisteredDescription(plugin, name string) (op.Description, error) {
+	d.mu.RLock()
+	reg, ok := d.operations[name]
+	d.mu.RUnlock()
+	if !ok || reg.plugin != plugin || reg.def.Visibility == op.VisInternal {
+		return op.Description{}, errs.New(errs.NotFound, "operation_missing", "未找到指定插件的公开操作")
+	}
+	return describe(reg.def)
+}
+
+func describe(def op.Def) (op.Description, error) {
+	schema := map[string]any{"type": "object", "properties": map[string]any{}}
+	if def.Input != nil {
+		typ := reflect.TypeOf(def.Input)
+		for typ.Kind() == reflect.Pointer {
+			typ = typ.Elem()
+		}
+		var err error
+		schema, err = inputSchema(typ)
+		if err != nil {
+			return op.Description{}, err
+		}
+	}
+	return op.Description{Name: def.Name, ExternalName: op.ExternalToolName(def.Name), Summary: def.Summary, Risk: def.Risk, Mode: def.Mode, Idempotency: def.Idempotency, Visibility: def.Visibility, InputSchema: schema, InvocationCheckNeeded: true, ResourceCheckNeeded: def.Resource != nil}, nil
 }
 
 func inputSchema(typ reflect.Type) (map[string]any, error) {

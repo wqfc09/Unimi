@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "offset": {
+      "description": "文本字节偏移，从 0 开始，翻页用 next_offset",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "path": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "path"
+  ],
+  "title": "plugins_transport_ssh_SFTPInput",
+  "type": "object"
+}

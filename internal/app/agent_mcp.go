@@ -91,3 +91,38 @@ func agentMCPCallbacks(state *store.Store, tokens *authz.Tokens, agents *agent.M
 	}
 	return issue, revoke
 }
+
+// agentRunCheck 从线程逐级追溯创建会话，复核启动任务和原客户端仍然有效。
+func agentRunCheck(state *store.Store, node string) func(context.Context, authz.Request) error {
+	return func(ctx context.Context, req authz.Request) error {
+		p := authz.Identity(ctx)
+		return state.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			var workspace string
+			err := tx.QueryRowContext(ctx, `WITH RECURSIVE lineage(thread,workspace) AS (
+				SELECT id, workspace FROM p_agent_thread WHERE id=?
+				UNION
+				SELECT t.creator_ref,l.workspace FROM lineage l
+				JOIN p_agent_thread t ON t.id=l.thread AND t.workspace=l.workspace AND t.node=?
+				JOIN work w ON w.id=t.work AND w.workspace=t.workspace AND w.principal=? AND w.plugin='agent'
+				JOIN op_log o ON o.id=w.op AND o.principal=w.principal AND o.node=t.node
+				JOIN authz_client c ON c.id=o.client AND c.principal=w.principal AND c.revoked_at IS NULL
+				WHERE t.state IN ('starting','idle','running','waiting') AND w.state='running' AND w.ended_at IS NULL
+				  AND (c.agent_thread=t.creator_ref OR EXISTS (
+					SELECT 1 FROM authz_session s WHERE s.id=t.creator_ref AND s.client=c.id
+					  AND s.principal=w.principal AND s.workspace=l.workspace AND s.ended_at IS NULL))
+			) SELECT workspace FROM lineage WHERE thread GLOB 'ses_*'`, p.AgentThread, node, p.ID).Scan(&workspace)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errs.New(errs.PermissionDenied, "agent_run_unavailable", "线程或创建会话已失效")
+			}
+			if err != nil {
+				return err
+			}
+			for _, resource := range req.Resources {
+				if resource != workspace {
+					return errs.New(errs.PermissionDenied, "agent_workspace_mismatch", "协作操作超出线程工作区")
+				}
+			}
+			return nil
+		})
+	}
+}

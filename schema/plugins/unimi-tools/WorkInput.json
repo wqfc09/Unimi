@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "description": "环境绑定 ID",
+      "type": "string"
+    },
+    "work": {
+      "description": "完整 Work ID",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "work"
+  ],
+  "title": "plugins_unimi_tools_WorkInput",
+  "type": "object"
+}

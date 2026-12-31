@@ -123,6 +123,15 @@ func (t *Tokens) scopes(ctx context.Context, tx *sql.Tx, input []TokenScope) ([]
 
 // Issue 为新客户端生成256位随机key，只持久化SHA256。
 func (t *Tokens) Issue(ctx context.Context, in TokenIssueOptions) (IssuedToken, error) {
+	return t.issueClient(ctx, in, false)
+}
+
+// IssueBrowser 仅用于本机主人签发的一次性登录链接。前缀参与令牌摘要，普通 Key 不能改装成会话。
+func (t *Tokens) IssueBrowser(ctx context.Context, in TokenIssueOptions) (IssuedToken, error) {
+	return t.issueClient(ctx, in, true)
+}
+
+func (t *Tokens) issueClient(ctx context.Context, in TokenIssueOptions, browser bool) (IssuedToken, error) {
 	if strings.TrimSpace(in.Label) == "" || in.ExpiresAt.IsZero() || in.ExpiresAt.UnixMilli() <= time.Now().UnixMilli() {
 		return IssuedToken{}, errs.New(errs.InvalidInput, "invalid_token_expiry_or_label", "客户端需要名称及明确的未来过期时间")
 	}
@@ -159,7 +168,7 @@ func (t *Tokens) Issue(ctx context.Context, in TokenIssueOptions) (IssuedToken, 
 				}
 			}
 		}
-		issued, err = t.issue(ctx, tx, principal, in.Label, in.RunProfile, scopes, in.ExpiresAt, "")
+		issued, err = t.issue(ctx, tx, principal, in.Label, in.RunProfile, scopes, in.ExpiresAt, "", browser)
 		if err != nil {
 			return err
 		}
@@ -171,13 +180,16 @@ func (t *Tokens) Issue(ctx context.Context, in TokenIssueOptions) (IssuedToken, 
 	return issued, nil
 }
 
-func (t *Tokens) issue(ctx context.Context, tx *sql.Tx, principal, label, profile string, scopes []TokenScope, expiry time.Time, thread string) (IssuedToken, error) {
+func (t *Tokens) issue(ctx context.Context, tx *sql.Tx, principal, label, profile string, scopes []TokenScope, expiry time.Time, thread string, browser bool) (IssuedToken, error) {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return IssuedToken{}, errs.New(errs.Unavailable, "token_random_unavailable", "无法生成API key")
 	}
 	key := base64.RawURLEncoding.EncodeToString(secret)
 	clear(secret)
+	if browser {
+		key = "web." + key
+	}
 	client := TokenClient{ID: string(ids.NewClient()), Principal: principal, Label: label, RunProfile: profile, Scopes: scopes, ExpiresAt: expiry.UnixMilli(), AgentThread: thread}
 	encoded, err := json.Marshal(scopes)
 	if err != nil {

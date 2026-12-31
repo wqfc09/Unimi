@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "limit": {
+      "default": 80,
+      "description": "最多返回的行数",
+      "maximum": 200,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "offset": {
+      "description": "从 0 开始的行偏移",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "path": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "query": {
+      "description": "单行子串，筛选时每行附带从 1 开始的源行号",
+      "maxLength": 4096,
+      "type": "string"
+    },
+    "workspace": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace",
+    "path"
+  ],
+  "title": "plugins_filesystem_files_ExcerptInput",
+  "type": "object"
+}

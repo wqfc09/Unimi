@@ -17,8 +17,9 @@ type DialOptions = websocket.DialOptions
 type MessageType = websocket.MessageType
 
 const (
-	MessageText   = websocket.MessageText
-	MessageBinary = websocket.MessageBinary
+	StatusPolicyViolation = websocket.StatusPolicyViolation
+	MessageText           = websocket.MessageText
+	MessageBinary         = websocket.MessageBinary
 )
 
 func Accept(w http.ResponseWriter, r *http.Request, opts *websocket.AcceptOptions) (*Conn, error) {

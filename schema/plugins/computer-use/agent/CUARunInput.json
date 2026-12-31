@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "code": {
+      "description": "DSH CUA TypeScript，使用 inspect 输出结果，仅操作用户指定的应用",
+      "maxLength": 32768,
+      "minLength": 1,
+      "type": "string"
+    },
+    "description": {
+      "description": "简述本次桌面操作和目标应用",
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "image_mode": {
+      "description": "auto 按绑定选择，link 提供仅限获准绑定的短期图片地址，original 返回原图块，jpeg 返回 JPEG 图像块，base64 在 JSON 中返回 JPEG 的 Base64 编码",
+      "enum": [
+        "auto",
+        "original",
+        "jpeg",
+        "base64",
+        "link"
+      ],
+      "type": "string"
+    },
+    "session": {
+      "description": "获取 API 参考时返回的桌面会话",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "session",
+    "code",
+    "description"
+  ],
+  "title": "plugins_computer_use_agent_CUARunInput",
+  "type": "object"
+}

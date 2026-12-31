@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -25,6 +26,7 @@ import (
 	replicaRole "github.com/wqfc09/unimi/core/contract/roles/replica"
 	snapshotrole "github.com/wqfc09/unimi/core/contract/roles/snapshot"
 	"github.com/wqfc09/unimi/core/contract/roles/source"
+	"github.com/wqfc09/unimi/core/core/artifact"
 	"github.com/wqfc09/unimi/core/core/authz"
 	coreNodekey "github.com/wqfc09/unimi/core/core/authz/nodekey"
 	"github.com/wqfc09/unimi/core/core/config"
@@ -41,9 +43,11 @@ import (
 	coresync "github.com/wqfc09/unimi/core/core/sync"
 	"github.com/wqfc09/unimi/core/core/work"
 	"github.com/wqfc09/unimi/plugins/collaboration-collab"
+	"github.com/wqfc09/unimi/plugins/development"
 	"github.com/wqfc09/unimi/plugins/filesystem-files"
 	"github.com/wqfc09/unimi/plugins/identity-keynode"
 	"github.com/wqfc09/unimi/plugins/oauth"
+	"github.com/wqfc09/unimi/plugins/runtime-agent-env/cloud"
 )
 
 // SocketPath 是仅供本机客户端使用的私有Unix入口。
@@ -55,7 +59,19 @@ func Serve(ctx context.Context, home, node, workspace string, demo bool) error {
 }
 
 // ServeWithOptions 仅在显式设置时开放本机TLS配对与节点通道。
-func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bool, options ServeOptions) (retErr error) {
+func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bool, options ServeOptions) error {
+	return serveWithStorage(ctx, home, node, workspace, demo, options, nil)
+}
+
+type storageRuntime struct {
+	checkout *files.CheckoutManager
+	reader   host.ResourceReader
+	manager  *work.Manager
+	drive    *driveHost
+	wire     *snapshotWire
+}
+
+func serveWithStorage(ctx context.Context, home, node, workspace string, demo bool, options ServeOptions, bind func(storageRuntime)) (retErr error) {
 	if home == "" {
 		return errs.New(errs.InvalidInput, "home_required", "开发服务必须显式指定Home")
 	}
@@ -186,12 +202,20 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 	delegations := authz.NewDelegations(state, node)
 	tokens := authz.NewTokens(state, node)
 	scopedPolicy := authz.NewScopedPolicy(tokens, delegations)
-	dispatcher := dispatch.New(state.DB(), record, node, apiKeyExecutionPolicy{base: scopedPolicy})
+	snapshot := configuration.Snapshot()
+	policy := apiKeyExecutionPolicy{base: scopedPolicy, checkAgent: agentRunCheck(state, node)}
+	if raw := snapshot.Plugin[development.ID]; raw != nil {
+		var dev development.Config
+		if err := json.Unmarshal(raw, &dev); err != nil {
+			return err
+		}
+		policy.developmentClient = dev.Client
+	}
+	dispatcher := dispatch.New(state.DB(), record, node, &policy)
 	dispatcher.BindWork(manager)
 	dispatcher.BindConfigVersion(configuration.Version)
 	sessions := authz.NewSessions(state, node)
 
-	snapshot := configuration.Snapshot()
 	listen := effectiveListen(snapshot.Listen, options)
 	if len(snapshot.MCPClients) == 0 {
 		if err := oauth.DisablePersistentClients(ctx, checkoutStore{state: state}); err != nil {
@@ -206,9 +230,23 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 	if err != nil {
 		return err
 	}
+	runtimeCloud := cloudRuntime{home: home, manager: manager, version: configuration.Version}
 	var localSource source.Source
 	var sourceRoot string
 	for _, module := range modules {
+		if m, ok := module.(*cloud.Module); ok {
+			policy.cloud = m
+			if slices.ContainsFunc(m.Config.Bindings, func(b cloud.Binding) bool { return b.AllowLinks }) {
+				if !strings.HasPrefix(listen.PublicURL, "https://") || listen.Client == "" {
+					return errs.New(errs.InvalidInput, "cloud_public_url_required", "图片链接需要启用客户端面并配置 HTTPS public_url")
+				}
+				runtimeCloud.desktops.images = artifact.New()
+				runtimeCloud.desktops.publicURL = strings.TrimSuffix(listen.PublicURL, "/")
+			}
+			m.Execute = runtimeCloud.execute
+			m.Admin = cloudAdmin{m, dispatcher, manager, state.DB()}.handle
+			modules = append(modules, cloudModules(m, manager, configuration.Version)...)
+		}
 		if fileModule, ok := module.(*files.Module); ok {
 			localSource = fileModule
 			sourceRoot = workspace
@@ -221,10 +259,9 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 		}
 		return err
 	}
-	resourceReader := resource.NewReader(resources, scopedPolicy)
-	// 收集全部可信 CheckoutManager，Core 权威与 source revision 装配完成后，
-	// server 才绑定显式提供的 SnapshotFetcher。默认没有 fetcher，跨节点准备
-	// 在 transport seam 返回 unavailable。
+	localReader := resource.NewReader(resources, scopedPolicy)
+	resourceReader := &snapshotReader{ResourceReader: localReader}
+	// 所有取件管理器共用已选择的快照位置和节点通道。
 	checkouts := make([]*files.CheckoutManager, 0)
 	reg := registry.New(state, dispatcher, registry.Options{RoleProviders: snapshot.Roles, Config: snapshot.Plugin, Resources: resourceReader, Leases: manager})
 	// 资源清理独立于请求排空预算，也覆盖启动中途失败和Serve异常。
@@ -233,6 +270,10 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 		open, err := manager.Open(cleanup)
 		retErr = errors.Join(retErr, err)
 		for _, task := range open {
+			// 节点通道关闭已通知 SSH 观察者退出，等它记下待核对的原尝试。
+			if task.Stage == "env.ssh" && task.State == string(work.Running) {
+				continue
+			}
 			if task.State != string(work.Unknown) {
 				retErr = errors.Join(retErr, manager.RequestCancel(cleanup, task.ID))
 			}
@@ -259,6 +300,14 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 			resources.BindReplicaMaterializer(application.checkout.Materializer())
 		}
 	}
+	prepare := newScopePreparer(state, resources, workspace)
+	if policy.cloud != nil {
+		if err := policy.cloud.Compose(reg.AgentManifests()); err != nil {
+			return err
+		}
+		prepare = boundPreparer(prepare, policy.cloud)
+	}
+	dispatcher.BindPrepare(prepare)
 	deliveryCtx, stopDelivery := context.WithCancel(ctx)
 	deliveryDone := make(chan struct{})
 	go func() {
@@ -269,7 +318,6 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 		stopDelivery()
 		<-deliveryDone
 	}()
-	dispatcher.BindPrepare(newScopePreparer(state, resources, workspace))
 	snapshots, snapshotDefinitions, err := assembleSnapshots(resources, modules, configuration.Snapshot().Values)
 	if err != nil {
 		return err
@@ -365,18 +413,30 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 	}
 	definitions := append(record.Definitions(), manager.Definitions()...)
 	definitions = append(definitions, checkoutDefinitions...)
+	if policy.cloud != nil {
+		definitions = append(definitions, workHandoffDefinition(policy.cloud, &runtimeCloud, state.DB(), configuration.Version), runtimeCloud.workSync(policy.cloud, state.DB()))
+	}
 	definitions = append(definitions, cleanup.Definitions()...)
 	definitions = append(definitions, localSync.Definitions()...)
 	definitions = append(definitions, peerManifest.Definitions()...)
 	definitions = append(definitions, dispatcher.CatalogDefinitions()...)
 	definitions = append(definitions, resources.Definitions()...)
+	restore, err := loadWorkspaceRestore(options.RestoreConfig, resources, modules, node, scopedPolicy)
+	if err != nil {
+		return err
+	}
+	definitions = append(definitions, workspaceCatalogDefinition(), restore.definition())
 	definitions = append(definitions, delegations.Definitions()...)
 	definitions = append(definitions, sessions.Definitions()...)
 	definitions = append(definitions, configuration.Definitions(configPath)...)
-	// snapshot.fetch is always registered as an internal wire operation so a
-	// trusted peer gets an explicit unavailable result when no source producer
-	// was injected. It is never exposed as a public/local operation.
-	definitions = append(definitions, snapshotFetchDefinition(node, resourceReader, options.SnapshotFetchProducer))
+	var wire *snapshotWire
+	if options.SnapshotFetchProducer == nil && options.SnapshotFetcher == nil {
+		wire = selectedSnapshotWire(modules, snapshot.Roles[snapshotrole.Role])
+		if wire != nil {
+			options.SnapshotFetchProducer = wire
+		}
+	}
+	definitions = append(definitions, snapshotInspectDefinition(node, localReader, scopedPolicy), snapshotFetchDefinition(node, localReader, options.SnapshotFetchProducer))
 	definitions = append(definitions, op.Def{Name: "plugin.list", Summary: "查询已加载插件能力", Risk: op.RiskRead, Mode: op.ModeSync, Idempotency: op.IdemNatural, Visibility: op.VisSearch, Handler: func(context.Context, any, host.WorkHandle) (any, error) { return reg.Capabilities(), nil }})
 	definitions = append(definitions, pluginCatalogDefinition(reg))
 	definitions = append(definitions, pluginCompositionDefinition(reg))
@@ -394,16 +454,45 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 	if err := dispatcher.Publish("core", definitions, nil); err != nil {
 		return err
 	}
-	nodeLinks, err := newNodeChannelsWithCandidates(ctx, state, home, node, dispatcher, record, options.PeerRoutes, mergePeerCandidates(snapshot.PeerCandidates(), options))
+	var reverse []string
+	for _, route := range snapshot.Peers {
+		if route.Route == "reverse" {
+			reverse = append(reverse, route.Node)
+		}
+	}
+	nodeLinks, err := newRoutedNodeChannels(ctx, state, home, node, dispatcher, record, options.PeerRoutes, mergePeerCandidates(snapshot.PeerCandidates(), options), configuredPaths(snapshot.Peers), reverse...)
 	if err != nil {
 		return err
 	}
+	nodeLinks.topology = snapshot.Topology
+	runtimeCloud.links = nodeLinks
+	for _, module := range modules {
+		if dev, ok := module.(*development.Module); ok {
+			bindDevelopment(dev, nodeLinks)
+		}
+	}
+	if err := nodeLinks.bindSSH(home, faces, options.SSHFrom, options.SSHTo); err != nil {
+		_ = nodeLinks.close(ctx)
+		return err
+	}
 	if options.SnapshotFetcher == nil {
-		fetcher := nodeSnapshotFetcher{channels: nodeLinks}
+		if wire != nil {
+			nodeLinks.hub.SetTransferHandler(wire.receive)
+			resourceReader.links.Store(nodeLinks)
+		}
+		fetcher := nodeSnapshotFetcher{channels: nodeLinks, wire: wire}
 		for _, checkout := range checkouts {
 			if err := checkout.BindSnapshotFetcher(fetcher); err != nil {
 				return err
 			}
+		}
+	}
+	keep := map[string]bool{}
+	for _, route := range snapshot.Peers {
+		if route.KeepConnected && !keep[route.Node] {
+			keep[route.Node] = true
+			nodeLinks.workers.Add(1)
+			go nodeLinks.keepConnected(route.Node)
 		}
 	}
 	resources.BindNodeRevoker(nodeLinks.revoke)
@@ -413,6 +502,9 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 		defer cancel()
 		retErr = errors.Join(retErr, nodeLinks.close(cleanup))
 	}()
+	if err := dispatcher.Publish("core", []op.Def{nodeLinks.localStatus(options.SSHFrom), nodeLinks.localConnect(), nodeLinks.executionTarget(policy.cloud, home)}, nil); err != nil {
+		return err
+	}
 	var vault *keynode.Vault
 	var secretReader http.Handler
 	var sshSecretEnded <-chan error
@@ -460,6 +552,15 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 					<-finished
 				}()
 			}
+		}
+	}
+	if bind != nil {
+		var drive *driveHost
+		if vault != nil {
+			drive = &driveHost{node: node, secrets: vault, policy: scopedPolicy, record: record, db: state.DB()}
+		}
+		for _, checkout := range checkouts {
+			bind(storageRuntime{checkout: checkout, reader: resourceReader, manager: manager, drive: drive, wire: wire})
 		}
 	}
 	var pairing *peer.Invitations
@@ -520,7 +621,7 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 		if err != nil {
 			return err
 		}
-		mcpHandler, err := newMCPHandler(tokens, dispatcher, authority, public, chat)
+		mcpHandler, err := newMCPHandler(tokens, dispatcher, authority, public, chat, policy.cloud)
 		if err != nil {
 			return err
 		}
@@ -532,6 +633,23 @@ func ServeWithOptions(ctx context.Context, home, node, workspace string, demo bo
 			return err
 		}
 		surface.chatOAuth = chat
+		surface.nodes = nodeLinks
+		surface.restore = restore
+
+		surface.terminals, err = loadWorkspaceTerminals(options.TerminalConfig)
+		if err != nil {
+			return err
+		}
+		if store := runtimeCloud.desktops.images; store != nil {
+			raw := artifactHTTP(store)
+			if err := clientMux.MountFunc("/raw/", face.Static, func(w http.ResponseWriter, r *http.Request) {
+				if surface.requireHost(w, r) {
+					raw.ServeHTTP(w, r)
+				}
+			}); err != nil {
+				return err
+			}
+		}
 		if err := surface.mount(clientMux, mcpHandler, options.OAuthHandler); err != nil {
 			return err
 		}

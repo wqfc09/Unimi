@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "data": {
+      "type": "string"
+    },
+    "if_revision": {
+      "type": "string"
+    },
+    "offset": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "path": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "session": {
+      "type": "string"
+    },
+    "size": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "workspace": {
+      "description": "指定已登记工作区时，路径相对于该根",
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "if_revision",
+    "session",
+    "offset",
+    "size",
+    "data"
+  ],
+  "title": "plugins_filesystem_files_TransferWriteInput",
+  "type": "object"
+}

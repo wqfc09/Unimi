@@ -55,6 +55,7 @@ type Plugins struct {
 
 // Values 只包含当前可以兑现的字段；对外返回时复制切片和映射。
 type Values struct {
+	Topology  Topology                   `json:"topology"`
 	Node      Node                       `json:"node"`
 	Retention Retention                  `json:"retention"`
 	Plugins   Plugins                    `json:"plugins"`
@@ -88,7 +89,11 @@ func cloneValues(v Values) Values {
 	v.Plugins.Enabled = slices.Clone(v.Plugins.Enabled)
 	v.Roles = maps.Clone(v.Roles)
 	v.Plugin = maps.Clone(v.Plugin)
+	v.Topology.Devices = slices.Clone(v.Topology.Devices)
 	v.Peers = slices.Clone(v.Peers)
+	for i := range v.Peers {
+		v.Peers[i].Traffic = slices.Clone(v.Peers[i].Traffic)
+	}
 	v.MCPClients = slices.Clone(v.MCPClients)
 	for i := range v.MCPClients {
 		v.MCPClients[i].RedirectURIs = slices.Clone(v.MCPClients[i].RedirectURIs)
@@ -145,6 +150,9 @@ func Checked(v Values) (Candidate, error) {
 		return invalid("listen.client")
 	}
 	if err := checkMCPClients(v.MCPClients); err != nil {
+		return Candidate{}, err
+	}
+	if err := v.Topology.check(); err != nil {
 		return Candidate{}, err
 	}
 	if err := checkNetwork(v.Node.ID, v.Listen, v.Peers); err != nil {
@@ -222,6 +230,7 @@ func Parse(data []byte) (Candidate, error) {
 		return Candidate{}, configTooLarge()
 	}
 	raw := struct {
+		Topology   Topology                  `toml:"topology"`
 		Node       Node                      `toml:"node"`
 		Plugins    Plugins                   `toml:"plugins"`
 		Roles      map[string]string         `toml:"roles"`
@@ -240,7 +249,7 @@ func Parse(data []byte) (Candidate, error) {
 	if err := decoder.Decode(&raw); err != nil {
 		return Candidate{}, errs.New(errs.InvalidInput, "invalid_config_file", "配置语法、字段或字段类型无效")
 	}
-	v := Values{Node: raw.Node, Plugins: raw.Plugins, Roles: raw.Roles, Listen: raw.Listen.values(), Peers: raw.Peers, MCPClients: raw.MCPClients}
+	v := Values{Topology: raw.Topology, Node: raw.Node, Plugins: raw.Plugins, Roles: raw.Roles, Listen: raw.Listen.values(), Peers: raw.Peers, MCPClients: raw.MCPClients}
 	v.Plugin = make(map[string]json.RawMessage, len(raw.Plugin))
 	for id, parameters := range raw.Plugin {
 		encoded, err := json.Marshal(parameters)

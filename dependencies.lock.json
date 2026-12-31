@@ -46,8 +46,38 @@
       "purpose": "Linux AT-SPI2 accessibility over D-Bus"
     },
     {
+      "path": "golang.org/x/crypto",
+      "version": "v0.57.0",
+      "purpose": "UnimiSSH client and server"
+    },
+    {
+      "path": "golang.org/x/image",
+      "version": "v0.41.0",
+      "purpose": "CUA screenshot WebP decoding and downscaling"
+    },
+    {
+      "path": "github.com/creack/pty",
+      "version": "v1.1.24",
+      "purpose": "UnimiSSH Unix interactive terminal"
+    },
+    {
+      "path": "github.com/pkg/sftp",
+      "version": "v1.13.10",
+      "purpose": "UnimiSSH SFTP protocol"
+    },
+    {
+      "path": "github.com/kr/fs",
+      "version": "v0.1.0",
+      "purpose": "SFTP client filesystem traversal dependency"
+    },
+    {
+      "path": "github.com/klauspost/compress",
+      "version": "v1.19.1",
+      "purpose": "Core archive zstd transport"
+    },
+    {
       "path": "golang.org/x/sys",
-      "version": "v0.36.0",
+      "version": "v0.48.0",
       "purpose": "Linux Landlock, seccomp and cgroup process supervision"
     }
   ],
@@ -57,6 +87,18 @@
       "version": "v2.15.0",
       "path": ".tools/bin/golangci-lint",
       "state": "installed"
+    },
+    {
+      "name": "sshfs",
+      "version": "3.7.3",
+      "source": "https://github.com/libfuse/sshfs/tree/sshfs-3.7.3",
+      "scope": "external optional passive mode protocol reference, system mount not tested"
+    },
+    {
+      "name": "rclone",
+      "version": "1.73.0",
+      "source": "https://github.com/rclone/rclone/releases/tag/v1.73.0",
+      "scope": "external optional CLI for read-only directories and isolated restic transport tests"
     },
     {
       "name": "restic",
@@ -108,8 +150,27 @@
     "pi": "1.4.0",
     "scope": "reviewed T3 bridge and real Linux managed session; formal first turn blocked at Pi set_model"
   },
-  "updated_date": "2026-12-19",
+  "desktop_companion": {
+    "module": "desktop/companion",
+    "go": "1.27.3",
+    "github.com/egoist/mygo": "v0.11.1",
+    "lock": "desktop/companion/go.sum"
+  },
+  "agentenv_mac": {
+    "node": "24.22.3",
+    "@deepseek-ai/dsh": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-cua": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-cua-mcp": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-cua-macos": "0.4.0-rc.2",
+    "playwright": "1.62.1"
+  },
+  "updated_date": "2026-12-26",
   "web": {
+    "workspace": {
+      "monaco-editor": "0.58.0",
+      "@xterm/xterm": "6.0.0",
+      "@xterm/addon-fit": "0.11.0"
+    },
     "package_manager": "pnpm@11.3.0",
     "lock": "web/pnpm-lock.yaml",
     "suite_ui": {

@@ -111,6 +111,11 @@ type scopeFixture struct {
 
 func newScopeFixture(t *testing.T) scopeFixture {
 	t.Helper()
+	return newNodeScopeFixture(t, "node_test")
+}
+
+func newNodeScopeFixture(t *testing.T, node string) scopeFixture {
+	t.Helper()
 	ctx := context.Background()
 	f := scopeFixture{root: t.TempDir(), local: authz.WithPrincipal(ctx, authz.Principal{ID: "owner", Access: authz.Access{Owner: true}})}
 	f.a = authz.WithPrincipal(ctx, authz.Principal{ID: "a", ViaNode: "node_source"})
@@ -126,13 +131,13 @@ func newScopeFixture(t *testing.T) scopeFixture {
 		}
 	}
 	home := t.TempDir()
-	f.state, err = store.Open(ctx, filepath.Join(home, "state.db"), "node_test")
+	f.state, err = store.Open(ctx, filepath.Join(home, "state.db"), node)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.state.Close() })
 	recorder := obs.New(f.state.DB(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	f.dispatcher = dispatch.New(f.state.DB(), recorder, "node_test", scopeTestPolicy{})
+	f.dispatcher = dispatch.New(f.state.DB(), recorder, node, scopeTestPolicy{})
 	f.manager = work.New(f.state)
 	f.dispatcher.BindWork(f.manager)
 	fileModule, err := files.New(f.root)
@@ -148,12 +153,12 @@ func newScopeFixture(t *testing.T) scopeFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reg.Close(ctx) })
-	f.resources, err = resource.New(ctx, f.state, home, "node_test", "minimal", f.root, fileModule)
+	f.resources, err = resource.New(ctx, f.state, home, node, "minimal", f.root, fileModule)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"a", "b"} {
-		w, err := f.resources.Register(ctx, resource.RegisterInput{Workspace: "ws_" + name, Label: name, Kind: "plain", Node: "node_test", Path: name, PathName: name})
+		w, err := f.resources.Register(ctx, resource.RegisterInput{Workspace: "ws_" + name, Label: name, Kind: "plain", Node: node, Path: name, PathName: name})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -280,11 +285,17 @@ func TestScopePersistsWorkOwnerAndChecksAllFollowups(t *testing.T) {
 	if result.Err == nil || result.Data != nil {
 		t.Fatalf("cached work exposed: %+v", result)
 	}
-	status := f.call(t, f.a, "work.status", work.WorkInput{Work: string(id)}, "")
+	for _, name := range []string{"work.status", "work.wait", "work.cancel", "exec.input", "exec.attach"} {
+		result := f.call(t, f.a, name, map[string]any{"work": string(id), "data": ""}, "")
+		if result.Err == nil || result.Err.Reason != "work_owner_required" || result.Data != nil {
+			t.Fatalf("%s exposed another principal's task in the same workspace: %+v", name, result)
+		}
+	}
+	status := f.call(t, localB, "work.status", work.WorkInput{Work: string(id)}, "")
 	if status.Err != nil || status.Data == nil {
 		t.Fatalf("owner cannot read task: %+v", status)
 	}
-	attached := f.call(t, f.a, "exec.attach", execplugin.AttachInput{Work: string(id)}, "")
+	attached := f.call(t, localB, "exec.attach", execplugin.AttachInput{Work: string(id)}, "")
 	if attached.Err != nil || attached.Data.(execplugin.AttachOutput).Data != filepath.Join(f.root, "a", "sub")+"\n" {
 		t.Fatalf("workspace-relative cwd was not used: %+v", attached)
 	}
@@ -299,7 +310,7 @@ func TestScopePersistsWorkOwnerAndChecksAllFollowups(t *testing.T) {
 	if _, err := f.state.DB().ExecContext(f.local, `UPDATE work SET workspace=NULL WHERE id=?`, legacyID); err != nil {
 		t.Fatal(err)
 	}
-	result = f.call(t, f.a, "work.status", work.WorkInput{Work: string(legacyID)}, "")
+	result = f.call(t, f.b, "work.status", work.WorkInput{Work: string(legacyID)}, "")
 	if result.Err == nil || result.Err.Reason != "work_scope_unavailable" || result.Data != nil {
 		t.Fatalf("legacy task acquired guessed remote scope: %+v", result)
 	}

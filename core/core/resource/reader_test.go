@@ -38,8 +38,14 @@ func readerFixture(t *testing.T) (fixture, string) {
 
 func TestReaderCompositeKeysAndSafeProjections(t *testing.T) {
 	f, candidate := readerFixture(t)
-	ctx := authz.WithPrincipal(f.ctx, authz.Principal{ID: "prn_reader"})
+	ctx := authz.WithPrincipal(f.ctx, authz.Principal{ID: "prn_owner", Access: authz.Access{Owner: true, ReadOnly: true}})
 	r := NewReader(f.manager, authz.LocalPolicy{})
+	other := authz.WithPrincipal(f.ctx, authz.Principal{ID: "prn_other"})
+	for _, ref := range []host.ResourceRef{{Kind: "workspace", ID: "ws_a"}, {Kind: "snapshot", ID: "S-0001", Workspace: "ws_a"}, {Kind: "candidate", ID: candidate}} {
+		if got, err := r.Get(other, ref); reason(err) != "local_owner_required" || got.Data != nil {
+			t.Fatalf("ungranted principal read %s: %+v %v", ref.Kind, got, err)
+		}
+	}
 	for workspace, want := range map[string]string{"ws_a": "manual", "ws_b": "agent"} {
 		got, err := r.Get(ctx, host.ResourceRef{Kind: "snapshot", ID: "S-0001", Workspace: workspace})
 		if err != nil {
@@ -91,7 +97,7 @@ func TestReaderAuthorizesActualParent(t *testing.T) {
 		t.Fatalf("client parent used as authority: %s %v", actual, err)
 	}
 	r = NewReader(f.manager, authz.LocalPolicy{})
-	ctx := authz.WithPrincipal(f.ctx, authz.Principal{ID: "prn_reader"})
+	ctx := authz.WithPrincipal(f.ctx, authz.Principal{ID: "prn_owner", Access: authz.Access{Owner: true, ReadOnly: true}})
 	if _, err := r.Get(ctx, host.ResourceRef{Kind: "candidate", ID: candidate, Workspace: "ws_b"}); reason(err) != "resource_parent_mismatch" {
 		t.Fatalf("wrong candidate parent accepted: %v", err)
 	}

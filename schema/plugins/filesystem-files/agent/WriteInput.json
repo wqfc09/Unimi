@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "content": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "revision": {
+      "description": "新建文件传空字符串，覆盖时传 读取文件时返回的版本",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "path",
+    "content",
+    "revision"
+  ],
+  "title": "plugins_filesystem_files_agent_WriteInput",
+  "type": "object"
+}

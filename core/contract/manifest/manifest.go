@@ -87,6 +87,7 @@ type Manifest struct {
 	// Contributes maps a fixed Core lifecycle moment to ordered internal operations.
 	// Core invokes at most two operations for each point, in this declared order.
 	Contributes map[string][]string `json:"contributes,omitempty"`
+	Agent       *AgentManifest      `json:"agent,omitempty"`
 	// UI declares static resources consumed by the host frontend. It never
 	// grants authorization or performs an operation by itself.
 	UI *UIManifest `json:"ui,omitempty"`
@@ -96,6 +97,28 @@ type Manifest struct {
 	Platforms  []string        `json:"platforms,omitempty"`
 	Profiles   []string        `json:"profiles,omitempty"`
 	External   *ExternalConfig `json:"external"`
+}
+
+// AgentManifest 声明插件交付的工具和技能，操作元数据与权限由注册信息决定。
+type AgentManifest struct {
+	Tools  []AgentTool  `json:"tools,omitempty"`
+	Skills []AgentSkill `json:"skills,omitempty"`
+}
+
+type AgentTool struct {
+	Operation string   `json:"operation"`
+	Category  string   `json:"category"`
+	Skill     string   `json:"skill,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
+	Requires  string   `json:"requires,omitempty"`
+	Exposure  string   `json:"exposure"`
+	Batch     bool     `json:"batch,omitempty"`
+}
+
+type AgentSkill struct {
+	ID           string `json:"id"`
+	Summary      string `json:"summary"`
+	Instructions string `json:"instructions"`
 }
 
 // UIManifest is deliberately metadata-only. The host resolves the entry from

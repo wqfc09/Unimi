@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"time"
 
@@ -100,31 +99,26 @@ func Pair(ctx context.Context, invitation Invitation, claim Claim) (Receipt, err
 	if err := verify(claim.Node.PublicKey, claimBytes(claim, parsed.credential), claim.Signature); err != nil {
 		return Receipt{}, err
 	}
-	transport := &http.Transport{
-		Proxy:                 nil,
-		DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   5 * time.Second,
-		ResponseHeaderTimeout: 10 * time.Second,
-		DisableKeepAlives:     true,
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS13,
-			// 公共 CA 与主机名由邀请码中的节点公钥钉扎替代；TLS 仍验证私钥持有证明。
-			InsecureSkipVerify: true,
-			VerifyConnection: func(connection tls.ConnectionState) error {
-				if len(connection.PeerCertificates) == 0 {
-					return errs.New(errs.PermissionDenied, "node_tls_pin_mismatch", "TLS 节点公钥与邀请码不匹配")
-				}
-				leaf := connection.PeerCertificates[0]
-				public, ok := leaf.PublicKey.(ed25519.PublicKey)
-				if !ok {
-					return errs.New(errs.PermissionDenied, "node_tls_pin_mismatch", "TLS 节点公钥与邀请码不匹配")
-				}
-				fingerprint, err := Fingerprint("ed25519:" + base64.StdEncoding.EncodeToString(public))
-				if err != nil || fingerprint != parsed.fingerprint {
-					return errs.New(errs.PermissionDenied, "node_tls_pin_mismatch", "TLS 节点公钥与邀请码不匹配")
-				}
-				return nil
-			},
+	transport := nodeTransport(nil)
+	transport.DisableKeepAlives = true
+	transport.TLSClientConfig = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		// 公共 CA 与主机名由邀请码中的节点公钥钉扎替代；TLS 仍验证私钥持有证明。
+		InsecureSkipVerify: true,
+		VerifyConnection: func(connection tls.ConnectionState) error {
+			if len(connection.PeerCertificates) == 0 {
+				return errs.New(errs.PermissionDenied, "node_tls_pin_mismatch", "TLS 节点公钥与邀请码不匹配")
+			}
+			leaf := connection.PeerCertificates[0]
+			public, ok := leaf.PublicKey.(ed25519.PublicKey)
+			if !ok {
+				return errs.New(errs.PermissionDenied, "node_tls_pin_mismatch", "TLS 节点公钥与邀请码不匹配")
+			}
+			fingerprint, err := Fingerprint("ed25519:" + base64.StdEncoding.EncodeToString(public))
+			if err != nil || fingerprint != parsed.fingerprint {
+				return errs.New(errs.PermissionDenied, "node_tls_pin_mismatch", "TLS 节点公钥与邀请码不匹配")
+			}
+			return nil
 		},
 	}
 	defer transport.CloseIdleConnections()

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -40,6 +41,7 @@ type historicalReplicaFixture struct {
 	ctx          context.Context
 	workspace    resource.Workspace
 	checkout     *files.CheckoutManager
+	sourceStore  *restic.Store
 	snapshotA    string
 	snapshotB    string
 	legacyNative string
@@ -56,7 +58,7 @@ type historicalReplicaRun struct {
 }
 
 func TestPrepareReplica_HistoricalResticAcceptance(t *testing.T) {
-	f := newHistoricalReplicaFixture(t)
+	f := newHistoricalReplicaFixture(t, "")
 	t.Run("trusted_S1_uses_revision_A_and_isolates_edits", func(t *testing.T) {
 		testPrepareReplicaHistoricalIsolation(t, f)
 	})
@@ -65,7 +67,7 @@ func TestPrepareReplica_HistoricalResticAcceptance(t *testing.T) {
 	})
 }
 
-func testPrepareReplicaHistoricalIsolation(t *testing.T, f historicalReplicaFixture) {
+func testPrepareReplicaHistoricalIsolation(t *testing.T, f historicalReplicaFixture) historicalReplicaRun {
 	t.Helper()
 	if len(f.payloadA) != len(f.payloadB) || string(f.payloadA) == string(f.payloadB) {
 		t.Fatalf("fixture versions must differ while keeping the same byte length")
@@ -148,10 +150,19 @@ func testPrepareReplicaHistoricalIsolation(t *testing.T, f historicalReplicaFixt
 	assertHistoricalPayload(t, filepath.Join(f.workspace.SourcePath, "payload.txt"), f.payloadB)
 	assertHistoricalPayload(t, filepath.Join(workdirB, "payload.txt"), f.payloadA)
 
+	if _, err := f.checkout.ReplicaWorkdir(ownerContext(ownerB), preparedA.Replica.ReplicaID, ownerB, preparedA.Baseline.BaselineID); err == nil {
+		t.Fatal("跨实例访问了其他副本")
+	}
+	late := f.prepareReplica(t, string(ids.NewThread()), f.snapshotA)
+	if late.Baseline.BaselineID != preparedA.Baseline.BaselineID || late.Replica.ReplicaID == preparedA.Replica.ReplicaID || late.Replica.ReplicaID == preparedB.Replica.ReplicaID {
+		t.Fatal("第三实例没有复用同一基线或未隔离副本")
+	}
+	assertHistoricalPayload(t, filepath.Join(f.replicaWorkdir(t, late), "payload.txt"), f.payloadA)
 	currentRevision, err := f.scope.resources.SourceRevision(f.ctx, f.workspace.ID)
 	if err != nil || currentRevision != f.revisionB {
 		t.Fatalf("Replica writes changed the live B revision: got=%q want=%q err=%v", currentRevision, f.revisionB, err)
 	}
+	return late
 }
 
 func testPrepareReplicaLegacySnapshot(t *testing.T, f historicalReplicaFixture) {
@@ -209,9 +220,9 @@ func testPrepareReplicaLegacySnapshot(t *testing.T, f historicalReplicaFixture) 
 	}
 }
 
-func newHistoricalReplicaFixture(t *testing.T) historicalReplicaFixture {
+func newHistoricalReplicaFixture(t *testing.T, remote string) historicalReplicaFixture {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
 	scope := newScopeFixture(t)
 	workspace, err := scope.resources.Workspace(ctx, "ws_a")
@@ -228,28 +239,55 @@ func newHistoricalReplicaFixture(t *testing.T) historicalReplicaFixture {
 		t.Fatal(err)
 	}
 
-	_, testFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate integration test file")
+	binary := os.Getenv("UNIMI_RESTIC_BINARY")
+	if binary == "" {
+		_, testFile, _, ok := runtime.Caller(0)
+		if !ok {
+			t.Fatal("cannot locate integration test file")
+		}
+		binary = filepath.Join(filepath.Dir(testFile), "../..", ".tools", "restic-v0.18.1", "restic")
+		if _, err := os.Stat(binary); os.IsNotExist(err) {
+			t.Skip("设置 UNIMI_RESTIC_BINARY 以验证真实历史副本")
+		}
 	}
-	projectRoot := filepath.Clean(filepath.Join(filepath.Dir(testFile), "../.."))
-	binary := filepath.Join(projectRoot, ".tools", "restic-v0.18.1", "restic")
-	if info, err := os.Stat(binary); err != nil || info.IsDir() || info.Mode()&0111 == 0 {
-		t.Skipf("local real restic 0.18.1 binary unavailable at %s", binary)
+	if info, err := os.Stat(binary); !filepath.IsAbs(binary) || err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		t.Fatal("UNIMI_RESTIC_BINARY 必须是可执行程序绝对路径")
 	}
 	repository := filepath.Join(t.TempDir(), "repository")
+	secrets := historicalReplicaSecrets{historicalReplicaPasswordRef: []byte(rand.Text())}
 	store, err := restic.New(restic.Config{PluginID: "restic", Binary: binary, Location: "historical-restic", Access: "direct", Repositories: map[string]restic.Repository{
 		workspace.ID: {Path: repository, PasswordRef: historicalReplicaPasswordRef},
-	}}, historicalReplicaSecrets{historicalReplicaPasswordRef: []byte("temporary local restic password")})
+	}}, secrets)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshots, definitions, err := assembleSnapshots(scope.resources, []host.Module{store}, coreconfig.Values{})
+	modules := []host.Module{store}
+	restoreStore := store
+	if remote != "" {
+		backup, err := restic.New(restic.Config{PluginID: "restic-secondary", Binary: binary, Location: remoteCheckoutLocation, Access: "restore", Repositories: map[string]restic.Repository{workspace.ID: {Path: remote, Access: "append-only", PasswordRef: historicalReplicaPasswordRef}}}, secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, _ := runHistoricalWork(t, historicalReplicaFixture{scope: scope}, scope.local, "isolated.init", workspace.ID, func(ctx context.Context, w host.WorkHandle) (any, error) {
+			if err := store.Init(ctx, workspace.ID, nil, w); err != nil {
+				return nil, err
+			}
+			return nil, backup.Init(ctx, workspace.ID, store, w)
+		})
+		if result.Err != nil {
+			t.Fatal(result.Err)
+		}
+		modules = append(modules, backup)
+		restoreStore = backup
+	}
+	snapshots, definitions, err := assembleSnapshots(scope.resources, modules, coreconfig.Values{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := snapshots.ConfigurePlacement(ctx, workspace.ID, store.Manifest().ID, 0); err != nil {
-		t.Fatal(err)
+	for i, m := range modules {
+		if err := snapshots.ConfigurePlacement(ctx, workspace.ID, m.Manifest().ID, i); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := scope.dispatcher.Publish("snapshots", definitions, nil); err != nil {
 		t.Fatal(err)
@@ -259,7 +297,7 @@ func newHistoricalReplicaFixture(t *testing.T) historicalReplicaFixture {
 		t.Fatal(err)
 	}
 	resourceReader := resource.NewReader(scope.resources, authz.LocalPolicy{})
-	checkout, err := files.NewCheckoutManager(ctx, checkoutStore{state: scope.state}, store, resourceReader, files.CheckoutConfig{
+	checkout, err := files.NewCheckoutManager(ctx, checkoutStore{state: scope.state}, restoreStore, resourceReader, files.CheckoutConfig{
 		Root: checkoutRoot, SourceRoots: []string{scope.root}, Node: "node_test",
 		Requester:      func(ctx context.Context) (string, error) { return authz.Identity(ctx).ID, nil },
 		SourceRevision: scope.resources.SourceRevision,
@@ -280,25 +318,29 @@ func newHistoricalReplicaFixture(t *testing.T) historicalReplicaFixture {
 		t.Fatal("Core did not bind S1 to its source revision")
 	}
 
-	legacyInfo, legacyWork, err := pushHistoricalLegacyObject(t, scope, ctx, store, workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyOp := ids.NewOp()
-	// 仅模拟这一条旧版 Core 快照登记：内容对象由真实 Restic Store.Push 创建，
-	// 该行的 source_revision 留空；不改写任何正常 Core Create 生成的绑定或 trigger。
-	now := time.Now().UTC().UnixMilli()
-	if _, err := scope.state.DB().ExecContext(ctx, `INSERT INTO res_snapshot(id,workspace,base,reason,created_op,created_at,source_revision) VALUES(?,?,?,'manual',?,?,NULL)`, historicalLegacySnapshot, workspace.ID, snapshotA, legacyOp, now); err != nil {
-		t.Fatalf("insert simulated legacy registration row: %v", err)
-	}
-	if _, err := scope.state.DB().ExecContext(ctx, `INSERT INTO res_snapshot_location(workspace,snapshot,location,state,native_id,work,updated_at) VALUES(?,?,?,'verified',?,?,?)`, workspace.ID, historicalLegacySnapshot, store.Location(), legacyInfo.NativeID, legacyWork, now); err != nil {
-		t.Fatalf("insert simulated legacy location evidence: %v", err)
-	}
-	dataLegacy := readHistoricalSnapshotData(t, resourceReader, readCtx, workspace.ID, historicalLegacySnapshot)
-	if dataLegacy.SourceRevision != nil {
-		t.Fatalf("simulated legacy row unexpectedly has a SourceRevision: %+v", dataLegacy)
-	}
+	var legacyNative string
+	if remote == "" {
+		legacyInfo, legacyWork, err := pushHistoricalLegacyObject(t, scope, ctx, store, workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacyOp := ids.NewOp()
+		// 仅模拟这一条旧版 Core 快照登记：内容对象由真实 Restic Store.Push 创建，
+		// 该行的 source_revision 留空；不改写任何正常 Core Create 生成的绑定或 trigger。
+		now := time.Now().UTC().UnixMilli()
+		if _, err := scope.state.DB().ExecContext(ctx, `INSERT INTO res_snapshot(id,workspace,base,reason,created_op,created_at,source_revision) VALUES(?,?,?,'manual',?,?,NULL)`, historicalLegacySnapshot, workspace.ID, snapshotA, legacyOp, now); err != nil {
+			t.Fatalf("insert simulated legacy registration row: %v", err)
+		}
+		if _, err := scope.state.DB().ExecContext(ctx, `INSERT INTO res_snapshot_location(workspace,snapshot,location,state,native_id,work,updated_at) VALUES(?,?,?,'verified',?,?,?)`, workspace.ID, historicalLegacySnapshot, store.Location(), legacyInfo.NativeID, legacyWork, now); err != nil {
+			t.Fatalf("insert simulated legacy location evidence: %v", err)
+		}
+		dataLegacy := readHistoricalSnapshotData(t, resourceReader, readCtx, workspace.ID, historicalLegacySnapshot)
+		if dataLegacy.SourceRevision != nil {
+			t.Fatalf("simulated legacy row unexpectedly has a SourceRevision: %+v", dataLegacy)
+		}
 
+		legacyNative = legacyInfo.NativeID
+	}
 	if err := os.WriteFile(payloadPath, payloadB, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -309,9 +351,14 @@ func newHistoricalReplicaFixture(t *testing.T) historicalReplicaFixture {
 		t.Fatalf("Core did not record the distinct S2 source revision: S1=%+v S2=%+v", dataA, dataB)
 	}
 
+	if remote != "" {
+		if err := os.Rename(repository, repository+"-isolated"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return historicalReplicaFixture{
-		scope: scope, ctx: ctx, workspace: workspace, checkout: checkout,
-		snapshotA: snapshotA, snapshotB: snapshotB, legacyNative: legacyInfo.NativeID,
+		scope: scope, ctx: ctx, workspace: workspace, checkout: checkout, sourceStore: restoreStore,
+		snapshotA: snapshotA, snapshotB: snapshotB, legacyNative: legacyNative,
 		revisionA: *dataA.SourceRevision, revisionB: *dataB.SourceRevision, payloadA: payloadA, payloadB: payloadB,
 	}
 }

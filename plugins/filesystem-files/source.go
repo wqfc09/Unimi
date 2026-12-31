@@ -1,6 +1,7 @@
 package files
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -142,6 +143,14 @@ func (m *Module) List(ctx context.Context, input string, opt sourcecontract.List
 }
 
 func (m *Module) Open(ctx context.Context, input string) (io.ReadCloser, sourcecontract.Info, error) {
+	file, info, err := m.openFile(ctx, input)
+	if err != nil {
+		return nil, sourcecontract.Info{}, err
+	}
+	return file, info, nil
+}
+
+func (m *Module) openFile(ctx context.Context, input string) (*os.File, sourcecontract.Info, error) {
 	if err := contextError(ctx); err != nil {
 		return nil, sourcecontract.Info{}, err
 	}
@@ -201,7 +210,7 @@ func (m *Module) Write(ctx context.Context, input string, reader io.Reader, ifRe
 	if err != nil {
 		return sourcecontract.Info{}, err
 	}
-	return m.commitWrite(ctx, relative, data, ifRevision, current, exists)
+	return m.commitWrite(ctx, relative, bytes.NewReader(data), int64(len(data)), ifRevision, current, exists)
 }
 
 func readWriteContent(ctx context.Context, reader io.Reader) ([]byte, error) {
@@ -232,7 +241,7 @@ func (m *Module) checkWriteRevision(ctx context.Context, relative, ifRevision st
 	return current, exists, nil
 }
 
-func (m *Module) commitWrite(ctx context.Context, relative string, data []byte, ifRevision string, current sourcecontract.Info, exists bool) (sourcecontract.Info, error) {
+func (m *Module) commitWrite(ctx context.Context, relative string, data io.Reader, size int64, ifRevision string, current sourcecontract.Info, exists bool) (sourcecontract.Info, error) {
 	permission := fs.FileMode(0o600)
 	if exists {
 		permission = current.Mode.Perm()
@@ -250,7 +259,7 @@ func (m *Module) commitWrite(ctx context.Context, relative string, data []byte, 
 			_ = m.root.Remove(filepath.FromSlash(temp.name))
 		}
 	}()
-	if err := writeTemp(ctx, temp.file, data, permission); err != nil {
+	if err := writeTemp(ctx, temp.file, data, size, permission); err != nil {
 		return sourcecontract.Info{}, err
 	}
 	if _, _, err := m.checkWriteRevision(ctx, relative, ifRevision); err != nil {
@@ -272,26 +281,14 @@ func (m *Module) commitWrite(ctx context.Context, relative string, data []byte, 
 	return result, nil
 }
 
-func writeTemp(ctx context.Context, file *os.File, data []byte, permission fs.FileMode) error {
+func writeTemp(ctx context.Context, file *os.File, data io.Reader, size int64, permission fs.FileMode) error {
 	if err := file.Chmod(permission); err != nil {
 		_ = file.Close()
 		return fileError(ctx, err, errs.SideEffectNone)
 	}
-	for len(data) > 0 {
-		if err := contextError(ctx); err != nil {
-			_ = file.Close()
-			return err
-		}
-		written, err := file.Write(data)
-		if err != nil {
-			_ = file.Close()
-			return fileError(ctx, err, errs.SideEffectNone)
-		}
-		if written == 0 {
-			_ = file.Close()
-			return fileError(ctx, io.ErrShortWrite, errs.SideEffectNone)
-		}
-		data = data[written:]
+	if _, err := io.CopyN(file, contextReader{ctx: ctx, r: data}, size); err != nil {
+		_ = file.Close()
+		return fileError(ctx, err, errs.SideEffectNone)
 	}
 	if err := file.Sync(); err != nil {
 		_ = file.Close()

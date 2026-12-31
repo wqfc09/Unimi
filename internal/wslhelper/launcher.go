@@ -31,6 +31,7 @@ type ImportReceipt struct {
 
 type Target struct {
 	Distribution string
+	User         string
 	Home         string
 	Unimi        string
 }
@@ -68,7 +69,7 @@ func listNames(ctx context.Context, run Runner, args ...string) ([]string, error
 	}
 	var names []string
 	for _, line := range strings.Split(decodeWindowsOutput(stdout.Bytes()), "\n") {
-		name := strings.TrimSuffix(line, "\r")
+		name := strings.TrimRight(line, "\r")
 		if name == "" {
 			continue
 		}
@@ -97,7 +98,7 @@ func decodeWindowsOutput(data []byte) string {
 	for i := range words {
 		words[i] = order.Uint16(data[i*2:])
 	}
-	return string(utf16.Decode(words))
+	return strings.TrimRight(string(utf16.Decode(words)), "\x00")
 }
 
 func validDistribution(name string) bool {
@@ -113,13 +114,24 @@ func (t Target) command(ctx context.Context, run Runner, action string) ([]strin
 	if !validDistribution(t.Distribution) || !validLinuxPath(t.Home) || !validLinuxPath(t.Unimi) || path.Base(t.Unimi) != "unimi" {
 		return nil, errors.New("需要有效的发行版名、Linux Home 绝对路径和 Linux unimi 可执行文件路径")
 	}
+	if t.User != "" && (strings.HasPrefix(t.User, "-") || t.User == "root" || t.User == "0" || strings.ContainsAny(t.User, `/\:"`) || strings.IndexFunc(t.User, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0) {
+		return nil, errors.New("请指定普通 Linux 用户名，或省略 --user 使用发行版默认用户")
+	}
 	installed, err := listNames(ctx, run, "--list", "--quiet")
 	if err != nil {
 		return nil, err
 	}
 	for _, name := range installed {
 		if strings.EqualFold(name, t.Distribution) {
-			return []string{"--distribution", name, "--cd", "/", "--exec", t.Unimi, "--home", t.Home, "wsl", action}, nil
+			args := []string{"--distribution", name}
+			if t.User != "" {
+				args = append(args, "--user", t.User)
+			}
+			args = append(args, "--cd", "/", "--exec", t.Unimi, "--home", t.Home)
+			if action == "status" {
+				args = append(args, "--json")
+			}
+			return append(args, "wsl", action), nil
 		}
 	}
 	return nil, fmt.Errorf("未找到 WSL 发行版 %q", t.Distribution)
@@ -145,11 +157,35 @@ func Import(ctx context.Context, run Runner, target Target, source fs.FS, stderr
 		return ImportReceipt{}, fmt.Errorf("WSL 工作副本导入失败: %w", err)
 	}
 	var receipt ImportReceipt
-	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || !validImportID(receipt.ID) || !validLinuxPath(receipt.Workspace) ||
+	if err := json.Unmarshal([]byte(decodeWindowsOutput(stdout.Bytes())), &receipt); err != nil || !validImportID(receipt.ID) || !validLinuxPath(receipt.Workspace) ||
 		receipt.Workspace != path.Join(target.Home, importsName, receipt.ID, "workspace") {
 		return ImportReceipt{}, errors.New("WSL 未返回可确认的导入回执")
 	}
 	return receipt, nil
+}
+
+// Status 只返回指定 Home 的原始 local.status 结果，不接受外部操作名。
+func Status(ctx context.Context, run Runner, target Target, stdout, stderr io.Writer) error {
+	args, err := target.command(ctx, run, "status")
+	if err != nil {
+		return err
+	}
+	var result, diagnostics bytes.Buffer
+	runErr := run(ctx, nil, &result, &diagnostics, args...)
+	if diagnostics.Len() != 0 {
+		if _, err := io.WriteString(stderr, decodeWindowsOutput(diagnostics.Bytes())); err != nil {
+			return errors.Join(runErr, err)
+		}
+	}
+	data := decodeWindowsOutput(result.Bytes())
+	if !json.Valid([]byte(data)) {
+		if runErr != nil {
+			return fmt.Errorf("WSL 节点状态查询失败: %w: %s", runErr, strings.TrimSpace(data))
+		}
+		return errors.New("WSL 未返回有效的节点状态 JSON")
+	}
+	_, err = io.WriteString(stdout, data)
+	return errors.Join(runErr, err)
 }
 
 func Serve(ctx context.Context, run Runner, target Target, imported string, stdout, stderr io.Writer) error {

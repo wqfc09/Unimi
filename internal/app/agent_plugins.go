@@ -63,8 +63,15 @@ func newAgentApplication(home, node, source string, parameters pluginParameters,
 		return nil, errs.New(errs.Precondition, "agent_architecture_unsupported", "环境包只支持 Linux amd64 或 arm64")
 	}
 	nodeBin := filepath.Join(packageRoot, ".tools", "t3-runtime", "node-v26.12.1-linux-"+architecture, "bin")
-	bridge := filepath.Join(packageRoot, "plugins", "runtimes", "t3-bridge")
-	piModules := filepath.Join(packageRoot, "plugins", "runtimes", "t3-probe", "node_modules")
+	// 旧安装包使用 runtimes。整套选择，避免混用不同包里的桥和 Pi。
+	runtimeRoot := filepath.Join(packageRoot, "plugins", "runtime-impl")
+	if _, err := os.Lstat(runtimeRoot); os.IsNotExist(err) {
+		runtimeRoot = filepath.Join(packageRoot, "plugins", "runtimes")
+	} else if err != nil {
+		return nil, errs.Wrap(err, errs.Precondition, "agent_package_unavailable", "无法检查固定运行环境目录")
+	}
+	bridge := filepath.Join(runtimeRoot, "t3-bridge")
+	piModules := filepath.Join(runtimeRoot, "t3-probe", "node_modules")
 	data, err := os.ReadFile(filepath.Join(piModules, "@earendil-works", "pi-coding-agent", "package.json"))
 	var pi struct {
 		Version string `json:"version"`

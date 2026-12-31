@@ -47,7 +47,7 @@ type chatAcceptance struct {
 }
 
 func TestChatMCPViaOAuthOverConfiguredClientFace(t *testing.T) {
-	// 使用本机正式客户端面与两个独立注册。回调只检查重定向，绝不向外访问。
+	// 使用本机正式客户端面与独立的客户端注册。回调只检查重定向，绝不向外访问。
 	root, err := os.MkdirTemp("/tmp", "unimi-chat-")
 	if err != nil {
 		t.Fatal(err)
@@ -77,8 +77,19 @@ func TestChatMCPViaOAuthOverConfiguredClientFace(t *testing.T) {
 	clients := []chatAcceptanceClient{
 		{id: "chatgpt-test", label: "ChatGPT protocol test", redirect: base + "/test/callback/chatgpt", secret: chatRandom(t), version: "2026-07-28", resourceParameter: true},
 		{id: "gemini-test", label: "Gemini protocol test", redirect: base + "/test/callback/gemini", version: "2025-11-25"},
+		{id: "openai-shared", label: "Unimi shared plugin", redirect: base + "/connector/oauth/test", secret: chatRandom(t), version: "2026-07-28", resourceParameter: true},
 	}
 	config := fmt.Sprintf("[node]\nid=\"node_chat_mcp\"\nprofile=\"minimal\"\nlisten=\"unix\"\n[listen]\npeer=\"\"\nclient=%q\npublic_url=%q\n", address, base)
+	config += `
+[plugins]
+enabled=["files","cloud-env"]
+[[plugin.cloud-env.bindings]]
+id="shared"
+adapter="openai"
+client="oauth:openai-shared"
+node="node_remote"
+workspace="ws_demo"
+`
 	// 用虚构的应用路径模拟 Gemini 网页注册。HTTP 客户端禁止跟随外部回调。
 	var redirects []string
 	for _, prefix := range []string{"r", "a"} {
@@ -99,7 +110,8 @@ func TestChatMCPViaOAuthOverConfiguredClientFace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	stop := nodeEntryService(t, home, "node_chat_mcp", "", ServeOptions{})
+	workspace := t.TempDir()
+	stop := nodeEntryService(t, home, "node_chat_mcp", workspace, ServeOptions{})
 	client := edge.Client()
 	client.Timeout = 10 * time.Second
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -129,6 +141,13 @@ func TestChatMCPViaOAuthOverConfiguredClientFace(t *testing.T) {
 				t.Fatalf("used code was accepted again (HTTP %d, error %q)", status, replay.Error)
 			}
 			fixture.callSDK(t, current, issued[i].Access)
+			if current.id == "openai-shared" {
+				revoke := fixture.request(t, http.MethodPost, "/oauth/revoke", current, url.Values{"token": {issued[i].Refresh}, "token_type_hint": {"refresh_token"}}, false)
+				revoke.Body.Close()
+				if revoke.StatusCode != http.StatusOK {
+					t.Fatal("shared plugin revocation", revoke.StatusCode)
+				}
+			}
 		})
 	}
 	if issued[0].Access == "" || issued[1].Access == "" {
@@ -139,7 +158,7 @@ func TestChatMCPViaOAuthOverConfiguredClientFace(t *testing.T) {
 	}
 
 	stop()
-	stop = nodeEntryService(t, home, "node_chat_mcp", "", ServeOptions{})
+	stop = nodeEntryService(t, home, "node_chat_mcp", workspace, ServeOptions{})
 	fixture.callSDK(t, clients[0], issued[0].Access)
 	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {issued[0].Refresh}, "resource": {base + "/mcp"}}
 	if status, wrongClient := fixture.token(t, clients[1], refresh); status < 400 || wrongClient.Error == "" || wrongClient.Access != "" {
@@ -249,7 +268,7 @@ func TestChatMCPViaOAuthOverConfiguredClientFace(t *testing.T) {
 			"redirect_uri": {current.redirect}, "code_verifier": {verifier}, "client_secret": {registered.Secret}})
 		requireChatToken(t, status, token)
 		stop()
-		nodeEntryService(t, home, "node_chat_mcp", "", ServeOptions{})
+		nodeEntryService(t, home, "node_chat_mcp", workspace, ServeOptions{})
 		status, refreshed := fixture.token(t, current, url.Values{"grant_type": {"refresh_token"},
 			"refresh_token": {token.Refresh}, "client_secret": {registered.Secret}})
 		requireChatToken(t, status, refreshed)
@@ -507,6 +526,30 @@ func (f chatAcceptance) callSDK(t *testing.T, current chatAcceptanceClient, acce
 	defer session.Close()
 	if initialized := session.InitializeResult(); initialized == nil || initialized.ServerInfo == nil || initialized.ServerInfo.Title != "Unimi" || initialized.ProtocolVersion != current.version || initialized.Capabilities == nil || initialized.Capabilities.Tools == nil {
 		t.Fatal("MCP initialize did not negotiate the requested version and tool capability")
+	}
+	if current.id == "openai-shared" {
+		if !strings.Contains(session.InitializeResult().Instructions, "work_status") {
+			t.Fatal("missing shared plugin instructions")
+		}
+		tools, err := session.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var readOnly bool
+		for _, tool := range tools.Tools {
+			switch tool.Name {
+			case "env_context":
+				readOnly = tool.Meta["securitySchemes"] != nil && tool.Annotations != nil && tool.Annotations.ReadOnlyHint
+			case "env_inspect", "env_admin_cancel", "env_set", "hub_overview":
+				t.Fatal("unexpected tool on bound connection", tool.Name)
+			}
+		}
+		result := requireMCPResult(t, mcpCall(t, session, "env_context", map[string]any{}))
+		bindings := result.Data.(map[string]any)["bindings"].([]any)
+		if !readOnly || len(bindings) != 1 || bindings[0].(map[string]any)["adapter"] != "openai" {
+			t.Fatal("unexpected OAuth profile", bindings)
+		}
+		return
 	}
 	if current.review != nil || current.version == "2026-07-28" {
 		checkSkillDiscovery(t, ctx, session)

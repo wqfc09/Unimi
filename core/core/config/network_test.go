@@ -94,3 +94,62 @@ func TestNetworkChangesNeedRestartAndPersist(t *testing.T) {
 		t.Fatalf("stored = %+v, %v", stored, err)
 	}
 }
+
+func TestPeerRoutePolicy(t *testing.T) {
+	for _, tc := range []struct {
+		route, host, proxy string
+		valid              bool
+	}{
+		{"direct", "peer.test", "http://proxy.test:8080", true},
+		{"direct", "peer.test", "socks5h://127.0.0.1:1080", true},
+		{"lan", "office.local", "", true},
+		{"mesh", "100.97.1.2", "", true},
+		{"lan", "not-local.test", "", false},
+		{"mesh", "203.0.113.1", "", false},
+		{"direct", "peer.test", "http://user:bad@proxy.test:8080", false},
+		{"direct", "peer.test", "http://proxy.test:65536", false},
+		{"lan", "office.local", "socks5://127.0.0.1:1080", false},
+	} {
+		input := nodeHeader + "[[peers]]\nnode='node_nas'\nroute='" + tc.route + "'\nurl='wss://" + tc.host + ":17420/node'\nproxy='" + tc.proxy + "'\n"
+		_, err := config.Parse([]byte(input))
+		if (err == nil) != tc.valid {
+			t.Fatal(tc.route, tc.host, err)
+		}
+	}
+}
+
+func TestTopologyAndTrafficPolicy(t *testing.T) {
+	const route = "[[peers]]\nnode='node_hk'\nroute='direct'\nurl='wss://example.invalid/node'\ntraffic=['control','fetch']\n"
+	const proxy = "proxy='socks5h://127.0.0.1:1080'\nproxy_only=true\n"
+	const topology = "[topology]\ndefault_server='node_hk'\n[[topology.devices]]\nnode='node_hk'\nrole='server'\nhome_site='香港'\n"
+	for _, body := range []string{strings.Replace(topology, "server'", "worker'", 1), route + "[[peers]]\nnode='node_hk'\nroute='reverse'\n", route + strings.Replace(proxy, "127.0.0.1", "192.168.1.1", 1), route + proxy + "[[peers]]\nnode='node_hk'\nroute='reverse'\ntraffic=['control']\n", strings.Replace(route, "'control','fetch'", "", 1)} {
+		if _, err := config.Parse([]byte(nodeHeader + body)); err == nil {
+			t.Fatalf("unexpectedly accepted %s", body)
+		}
+	}
+	ctx, _, m, _ := setup(t)
+	c, err := config.Parse([]byte(nodeHeader + topology + route + proxy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := m.Snapshot().Values
+	v.Topology, v.Peers = c.Values().Topology, c.Values().Peers
+	next, err := config.Checked(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := m.Test(next)
+	if err != nil || strings.Join(report.NeedsRestart, ",") != "topology,peers" {
+		t.Fatal(report, err)
+	}
+	active, err := m.ActivateStartup(ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active.Topology.Devices[0].HomeSite = "other"
+	active.Peers[0].Traffic[0] = "bulk"
+	stored, err := m.Revision(ctx, active.Version)
+	if err != nil || !reflect.DeepEqual(stored.Topology, c.Values().Topology) || !reflect.DeepEqual(stored.Peers, c.Values().Peers) || m.Snapshot().Peers[0].Traffic[0] != "control" {
+		t.Fatal(stored, err)
+	}
+}

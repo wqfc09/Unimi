@@ -21,6 +21,7 @@ import (
 	"github.com/wqfc09/unimi/core/contract/op"
 	transportrole "github.com/wqfc09/unimi/core/contract/roles/transport"
 	"github.com/wqfc09/unimi/core/core/authz"
+	"github.com/wqfc09/unimi/core/core/config"
 	"github.com/wqfc09/unimi/core/core/dispatch"
 	"github.com/wqfc09/unimi/core/core/obs"
 	"github.com/wqfc09/unimi/core/core/resource/peer"
@@ -28,10 +29,10 @@ import (
 	coresync "github.com/wqfc09/unimi/core/core/sync"
 )
 
-// peerRouteTransport adapts configured wss endpoints to Core's route selector.
-// The selector owns ordering and probing; the peer channel still performs the
-// authenticated WebSocket handshake after a route is selected.
-type peerRouteTransport struct{}
+// 探测成功时保留已认证的连接，避免二次握手。
+type peerRouteTransport struct {
+	probe func(context.Context, transportrole.Endpoint) (transportrole.Quality, error)
+}
 
 func (peerRouteTransport) Scheme() string { return string(transportrole.SchemeDirect) }
 func (peerRouteTransport) Endpoints(context.Context) ([]transportrole.Endpoint, error) {
@@ -46,18 +47,12 @@ func (peerRouteTransport) Listen(context.Context) (net.Listener, error) {
 func (peerRouteTransport) Properties() transportrole.Properties {
 	return transportrole.Properties{Encrypted: true, Relayed: false}
 }
-func (peerRouteTransport) Probe(ctx context.Context, endpoint transportrole.Endpoint) (transportrole.Quality, error) {
+func (p peerRouteTransport) Probe(ctx context.Context, endpoint transportrole.Endpoint) (transportrole.Quality, error) {
 	u, err := url.Parse(endpoint.Address)
 	if err != nil || u.Host == "" || u.Scheme != "wss" {
 		return transportrole.Quality{}, errors.New("peer_route_address_invalid")
 	}
-	started := time.Now()
-	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", u.Host)
-	if err != nil {
-		return transportrole.Quality{Reachable: false, Reason: "route_probe_failed"}, nil
-	}
-	_ = conn.Close()
-	return transportrole.Quality{Reachable: true, RTT: time.Since(started)}, nil
+	return p.probe(ctx, endpoint)
 }
 
 type nodeCallRequest struct {
@@ -66,6 +61,7 @@ type nodeCallRequest struct {
 }
 
 type nodeChannels struct {
+	topology   config.Topology
 	ctx        context.Context
 	cancel     context.CancelFunc
 	state      *store.Store
@@ -78,15 +74,21 @@ type nodeChannels struct {
 	syncAuthz  *authz.Delegations
 	// syncPrincipal is the local owner used for the existing node-entry
 	// authorization path when requesting sync.* from a peer.
-	syncPrincipal string
-	routes        map[string][]string
-	mu            sync.Mutex
-	closed        bool
-	active        map[*peer.Channel]struct{}
-	outbound      map[string]*peer.Channel
-	wake          chan struct{}
-	syncDone      chan struct{}
-	workers       sync.WaitGroup
+	syncPrincipal    string
+	paths            routeTable
+	restricted       map[string]bool
+	routeKinds       map[*peer.Channel]string
+	lastFailures     map[string]string
+	routes           map[string][]string
+	reverse          map[string]bool
+	mu               sync.Mutex
+	closed           bool
+	active           map[*peer.Channel]struct{}
+	outbound         map[string]*peer.Channel
+	directRetryAfter map[string]time.Time
+	wake             chan struct{}
+	syncDone         chan struct{}
+	workers          sync.WaitGroup
 }
 
 func validatePeerRoutes(self string, routes map[string]string) error {
@@ -140,12 +142,26 @@ func orderedPeerRoutes(primary string, candidates []string) []string {
 }
 
 func newNodeChannels(ctx context.Context, state *store.Store, home, node string, dispatcher *dispatch.Dispatcher, record *obs.Recorder, routes map[string]string) (*nodeChannels, error) {
-	return newNodeChannelsWithCandidates(ctx, state, home, node, dispatcher, record, routes, nil)
+	return newRoutedNodeChannels(ctx, state, home, node, dispatcher, record, routes, nil, nil)
 }
 
-func newNodeChannelsWithCandidates(ctx context.Context, state *store.Store, home, node string, dispatcher *dispatch.Dispatcher, record *obs.Recorder, routes map[string]string, candidates map[string][]string) (*nodeChannels, error) {
+func newRoutedNodeChannels(ctx context.Context, state *store.Store, home, node string, dispatcher *dispatch.Dispatcher, record *obs.Recorder, routes map[string]string, candidates map[string][]string, paths routeTable, reverse ...string) (*nodeChannels, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	m := &nodeChannels{ctx: ctx, cancel: cancel, state: state, node: node, dispatcher: dispatcher, record: record, syncAuthz: authz.NewDelegations(state, node), routes: make(map[string][]string), active: make(map[*peer.Channel]struct{}), outbound: make(map[string]*peer.Channel), wake: make(chan struct{}, 1), syncDone: make(chan struct{})}
+	m.paths = paths
+	m.restricted = map[string]bool{}
+	for key, path := range paths {
+		if path.traffic != nil || path.proxyOnly {
+			m.restricted[key.node] = true
+		}
+	}
+	m.routeKinds = make(map[*peer.Channel]string)
+	m.lastFailures = make(map[string]string)
+	m.reverse = make(map[string]bool)
+	m.directRetryAfter = make(map[string]time.Time)
+	for _, node := range reverse {
+		m.reverse[node] = true
+	}
 	for node, address := range routes {
 		m.routes[node] = orderedPeerRoutes(address, nil)
 	}
@@ -168,6 +184,9 @@ func newNodeChannelsWithCandidates(ctx context.Context, state *store.Store, home
 			return op.Result{Op: frame.Op, Err: errs.New(errs.Cancelled, "node_channel_stopping", "节点服务正在结束")}
 		}
 		defer m.workers.Done()
+		if !m.accepts(ctx, frame.From, operationTraffic(request.Name)) {
+			return op.Result{Op: frame.Op, Err: errs.Normalize(blockedTraffic())}
+		}
 		result := dispatcher.CallFromNode(ctx, frame.Op, frame.Parent, request)
 		if result.Err == nil {
 			switch request.Name {
@@ -258,6 +277,13 @@ func newNodeChannelsWithCandidates(ctx context.Context, state *store.Store, home
 			_ = m.state.RecordRemoteApplied(ctx, peerNode, item.SourceNode, item.ResourceID, item.AppliedSeq)
 		}
 	})
+	for _, path := range paths {
+		if path.kind == "lan" {
+			m.workers.Add(1)
+			go m.monitorLAN()
+			break
+		}
+	}
 	go m.runSyncLoop()
 	return m, nil
 }
@@ -306,6 +332,7 @@ func (m *nodeChannels) watch(channel *peer.Channel) {
 		<-channel.Done()
 		m.mu.Lock()
 		delete(m.active, channel)
+		delete(m.routeKinds, channel)
 		node := channel.Session().Node
 		current := m.outbound[node] == channel
 		if current {
@@ -319,52 +346,109 @@ func (m *nodeChannels) connection(target string) (*peer.Channel, error) {
 }
 
 func (m *nodeChannels) connectionContext(ctx context.Context, target string) (*peer.Channel, error) {
+	return m.connectionFor(ctx, target, "control")
+}
+func (m *nodeChannels) connectionFor(ctx context.Context, target, class string) (*peer.Channel, error) {
 	addresses, ok := m.routes[target]
-	if !ok {
+	if !ok && !m.reverse[target] {
 		return nil, errs.New(errs.Unavailable, "peer_route_missing", "没有该目标的显式本次运行路由，请使用serve --peer指定")
 	}
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil, errs.New(errs.Cancelled, "node_channel_stopping", "节点服务正在结束")
-	}
-	existing := m.outbound[target]
-	if existing != nil {
-		select {
-		case <-existing.Done():
-			delete(m.outbound, target)
-			existing = nil
-		default:
+	reverse := m.reverse[target] && m.allowed(target, "", class)
+	if m.restricted[target] {
+		filtered := make([]string, 0, len(addresses))
+		for _, addr := range addresses {
+			if m.allowed(target, addr, class) {
+				filtered = append(filtered, addr)
+			}
 		}
-	}
-	if existing != nil {
-		err := m.trustedLocked(existing)
-		if err != nil {
-			delete(m.outbound, target)
+		addresses = filtered
+		if len(addresses) == 0 && !reverse {
+			return nil, blockedTraffic()
 		}
-		m.mu.Unlock()
-		if err != nil {
-			_ = existing.Close()
-			return nil, err
-		}
-		return existing, nil
-	}
-	m.mu.Unlock()
-	// Route choice is centralized in Core. Probe failures are observations;
-	// the selected endpoint is the only one handed to the peer dialer.
-	candidates := make([]transportrole.RouteCandidate, 0, len(addresses))
-	provider := peerRouteTransport{}
-	for priority, address := range addresses {
-		candidates = append(candidates, transportrole.RouteCandidate{Provider: provider, Endpoint: transportrole.Endpoint{Scheme: string(transportrole.SchemeDirect), Address: address, Node: target}, Priority: priority})
-	}
-	selection, selectErr := transportrole.SelectRoute(ctx, candidates)
-	if selectErr != nil {
-		return nil, errs.New(errs.Unavailable, "peer_route_unavailable", selectErr.Error())
 	}
 	var channel *peer.Channel
-	channel, lastErr := m.hub.DialWithLifetime(ctx, m.ctx, selection.Candidate.Endpoint.Address, target)
-	if channel == nil {
-		return nil, lastErr
+	var kind string
+	var existing *peer.Channel
+	var lastErr error
+	for {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return nil, errs.New(errs.Cancelled, "node_channel_stopping", "节点服务正在结束")
+		}
+		existing = m.outbound[target]
+		if existing != nil && !m.allowed(target, existing.SocketPath().Route, class) {
+			existing = nil
+		}
+		if existing != nil {
+			select {
+			case <-existing.Done():
+				delete(m.outbound, target)
+				existing = nil
+			default:
+			}
+		}
+		if existing == nil {
+			for ch := range m.routeKinds {
+				if ch.Session().Node != target || !m.allowed(target, ch.SocketPath().Route, class) {
+					continue
+				}
+				select {
+				case <-ch.Done():
+					continue
+				default:
+				}
+				existing = ch
+				m.outbound[target] = ch
+				break
+			}
+		}
+		direct := existing != nil
+		if !direct && reverse {
+			for ch := range m.active {
+				if ch.Session().Node != target || ch.SocketPath().Route != "" {
+					continue
+				}
+				select {
+				case <-ch.Done():
+					continue
+				default:
+				}
+				existing = ch
+				break
+			}
+		}
+		// 直连失败后重新在锁内选择，允许使用握手期间才到达的回连。
+		if existing != nil && (direct || lastErr != nil || len(addresses) == 0 || time.Now().Before(m.directRetryAfter[target])) {
+			err := m.trustedLocked(existing)
+			if err != nil {
+				delete(m.outbound, target)
+			} else if !direct && lastErr != nil && ctx.Err() == nil {
+				m.directRetryAfter[target] = time.Now().Add(5 * time.Second)
+			}
+			m.mu.Unlock()
+			if err != nil {
+				_ = existing.Close()
+				return nil, err
+			}
+			return existing, nil
+		}
+		m.mu.Unlock()
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		if len(addresses) == 0 {
+			return nil, errs.New(errs.Unavailable, "reverse_peer_offline", "工作机尚未建立可信回连")
+		}
+		channel, kind, lastErr = m.dialDirect(ctx, target, addresses, existing != nil)
+		if lastErr != nil && ctx.Err() == nil {
+			m.mu.Lock()
+			m.lastFailures[target] = errs.Normalize(lastErr).Reason
+			m.mu.Unlock()
+		}
+		if channel != nil {
+			break
+		}
 	}
 	m.mu.Lock()
 	if err := m.trustedLocked(channel); err != nil {
@@ -380,7 +464,7 @@ func (m *nodeChannels) connectionContext(ctx context.Context, target string) (*p
 		default:
 		}
 	}
-	if existing != nil && existing.Session().PublicKey == channel.Session().PublicKey {
+	if existing != nil && m.allowed(target, existing.SocketPath().Route, class) && existing.Session().PublicKey == channel.Session().PublicKey {
 		m.mu.Unlock()
 		_ = channel.Close()
 		return existing, nil
@@ -388,8 +472,12 @@ func (m *nodeChannels) connectionContext(ctx context.Context, target string) (*p
 	// 活动表和出站表在相同撤销锁内一次登记，不经过解锁后的二次register。
 	m.active[channel] = struct{}{}
 	m.outbound[target] = channel
+	m.routeKinds[channel] = kind
+	delete(m.lastFailures, target)
+	delete(m.directRetryAfter, target)
 	m.mu.Unlock()
-	if existing != nil {
+	// 不同流量可共存，切换首选线路时保留其他已授权传输。
+	if existing != nil && existing.Session().PublicKey != channel.Session().PublicKey {
 		_ = existing.Close()
 	}
 	m.watch(channel)
@@ -722,12 +810,21 @@ func (m *nodeChannels) handler(authenticator Authenticator) http.HandlerFunc {
 	}
 }
 
-func (m *nodeChannels) call(ctx context.Context, input nodeCallRequest) (result op.Result) {
+func (m *nodeChannels) call(ctx context.Context, input nodeCallRequest) op.Result {
+	return m.callOn(ctx, input, nil)
+}
+
+// 本机目录刷新可指定已认证的通道，断开后不代替用户拨号。
+func (m *nodeChannels) callOn(ctx context.Context, input nodeCallRequest, channel *peer.Channel) (result op.Result) {
 	id := ids.NewOp()
 	result.Op = id
 	principal := authz.Identity(ctx)
 	var err error
-	ctx, err = m.record.Begin(ctx, obs.Meta{Op: id, Node: m.node, Module: "core", Name: input.Request.Name, Entry: "cli", Principal: principal.ID, Client: principal.Client, Target: input.Target})
+	entry := "cli"
+	if principal.TokenHash != "" {
+		entry = "dashboard"
+	}
+	ctx, err = m.record.Begin(ctx, obs.Meta{Op: id, Node: m.node, Module: "core", Name: input.Request.Name, Entry: entry, Principal: principal.ID, Client: principal.Client, Target: input.Target})
 	if err != nil {
 		result.Err = errs.Normalize(err)
 		return
@@ -788,7 +885,16 @@ func (m *nodeChannels) call(ctx context.Context, input nodeCallRequest) (result 
 		result.Err = errs.New(errs.Timeout, "node_deadline_exceeded", "节点调用在发送前已超过期限")
 		return
 	}
-	channel, err := m.connection(input.Target)
+	if channel == nil {
+		channel, err = m.connectionFor(callCtx, input.Target, operationTraffic(input.Request.Name))
+	} else {
+		m.mu.Lock()
+		err = m.trustedLocked(channel)
+		if err == nil && !m.allowed(input.Target, channel.SocketPath().Route, operationTraffic(input.Request.Name)) {
+			err = blockedTraffic()
+		}
+		m.mu.Unlock()
+	}
 	if err != nil {
 		result.Err = errs.Normalize(err)
 		return
@@ -830,5 +936,30 @@ func (m *nodeChannels) revoke(node string) {
 	m.mu.Unlock()
 	for _, channel := range links {
 		_ = channel.Close()
+	}
+}
+
+// 仅为显式要求保活的工作机维持出站连接。断线后重新走双向身份校验。
+func (m *nodeChannels) keepConnected(node string) {
+	defer m.workers.Done()
+	delay := time.Second
+	for m.ctx.Err() == nil {
+		ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
+		ch, err := m.connectionContext(ctx, node)
+		cancel()
+		if err == nil {
+			delay = time.Second
+			select {
+			case <-m.ctx.Done():
+				return
+			case <-ch.Done():
+			}
+		}
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		delay = min(30*time.Second, 2*delay)
 	}
 }

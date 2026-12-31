@@ -6,6 +6,10 @@
       "description": "完整操作 ID",
       "pattern": "^op_[0-9A-HJKMNP-TV-Z]{26}$",
       "type": "string"
+    },
+    "workspace": {
+      "description": "核对操作所属工作区",
+      "type": "string"
     }
   },
   "required": [

@@ -17,13 +17,17 @@ import (
 	"github.com/wqfc09/unimi/core/contract/ids"
 	"github.com/wqfc09/unimi/core/core/config"
 	"github.com/wqfc09/unimi/core/core/resource/peer"
+	"github.com/wqfc09/unimi/plugins/development"
 	"github.com/wqfc09/unimi/plugins/model-magpie"
+	"github.com/wqfc09/unimi/plugins/runtime-agent-env/cloud"
 	"github.com/wqfc09/unimi/plugins/storage-restic"
 )
 
 var pluginSecretRef = regexp.MustCompile(`^secret://[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
 
 type pluginParameters struct {
+	cloud            *cloud.Config
+	development      *development.Config
 	desktopApps      []string
 	keynodeDirectory *string
 	keynodeGrants    []peer.SecretGrant
@@ -190,6 +194,29 @@ func parsePluginParameters(rawParameters map[string]json.RawMessage) (pluginPara
 	for _, id := range ids {
 		raw := rawParameters[id]
 		switch id {
+		case cloud.ID:
+			var c cloud.Config
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&c); err != nil {
+				return result, pluginParameterError(id, "", "cloud_config_invalid", "云端环境绑定配置无效")
+			}
+			if err := c.Validate(); err != nil {
+				return result, err
+			}
+			result.cloud = &c
+		case development.ID:
+			if _, err := pluginObject(id, "", raw, "node", "workspace", "client", "paths"); err != nil {
+				return result, err
+			}
+			var c development.Config
+			if err := json.Unmarshal(raw, &c); err != nil {
+				return result, pluginParameterError(id, "", "development_config_invalid", "开发插件参数无效")
+			}
+			if err := c.Validate(); err != nil {
+				return result, err
+			}
+			result.development = &c
 		case "computer-use":
 			fields, err := pluginObject(id, "", raw, "allowed_apps")
 			if err != nil {

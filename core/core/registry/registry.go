@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -69,6 +70,11 @@ func (r *Registry) Load(ctx context.Context, modules ...host.Module) error {
 			continue
 		}
 		m.SecretRefs = append([]string(nil), m.SecretRefs...)
+		if m.Agent != nil {
+			m.Operations = slices.Clone(m.Operations)
+			agent := cloneAgent(*m.Agent)
+			m.Agent = &agent
+		}
 		if _, exists := manifests[m.ID]; exists {
 			failures[m.ID] = errs.New(errs.Conflict, "plugin_exists", "插件 ID 重复")
 			continue

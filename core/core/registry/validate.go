@@ -144,7 +144,7 @@ func validateManifest(m manifest.Manifest) error {
 			}
 		}
 	}
-	return nil
+	return validateAgent(m)
 }
 
 func (r *Registry) plan(candidates map[string]manifest.Manifest) ([]string, map[string]error) {
@@ -197,6 +197,7 @@ func (r *Registry) plan(candidates map[string]manifest.Manifest) ([]string, map[
 			}
 		}
 	}
+	checkAgentNames(all, candidates, failures)
 	var order []string
 	for len(deps) > 0 {
 		ready := []string{}

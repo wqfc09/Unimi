@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "args": {
+      "additionalProperties": {},
+      "description": "按 env_describe 参数填写，自动注入当前绑定 id",
+      "type": "object"
+    },
+    "id": {
+      "type": "string"
+    },
+    "tool": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "tool",
+    "args"
+  ],
+  "title": "plugins_runtime_agent_env_cloud_InvokeInput",
+  "type": "object"
+}

@@ -15,6 +15,8 @@ type Name string
 const (
 	// Admin 是本机命令行使用的管理面：固定 Unix socket，文件权限加对端 uid。
 	Admin Name = "admin"
+	// SSH 是显式启动的独立个人登录与 SFTP 服务。
+	SSH Name = "ssh"
 	// Peer 是其他节点使用的节点面：节点密钥签名握手。
 	Peer Name = "peer"
 	// Client 是浏览器、外部 MCP 客户端与本机 Agent 使用的客户端面：只听回环，
@@ -30,6 +32,8 @@ const (
 type Framing string
 
 const (
+	// SSHTransport 表示独立 SSH 协议连接。
+	SSHTransport Framing = "ssh"
 	// HTTPJSON 是一问一答的 JSON 请求与响应。
 	HTTPJSON Framing = "httpjson"
 	// UnixFD 是使用 Unix 辅助数据传递文件描述符的本机协议。
@@ -38,6 +42,8 @@ const (
 	SSE Framing = "sse"
 	// WS 是 WebSocket 消息。
 	WS Framing = "ws"
+	// TerminalWS 只允许个人终端专用路由。
+	TerminalWS Framing = "terminal-ws"
 	// NDJSON 是按行分隔的 JSON（含现有分帧）。
 	NDJSON Framing = "ndjson"
 	// MCPStreamable 是 MCP Streamable HTTP，由 MCP SDK 自己处理分帧。
@@ -52,8 +58,9 @@ const (
 // 模型端点是透传，进来什么协议出去就是什么协议。
 var allowed = map[Name][]Framing{
 	Admin:          {HTTPJSON, UnixFD},
+	SSH:            {SSHTransport},
 	Peer:           {WS, HTTPJSON, SSE},
-	Client:         {HTTPJSON, SSE, MCPStreamable, Static},
+	Client:         {HTTPJSON, SSE, MCPStreamable, Static, TerminalWS},
 	SandboxControl: {NDJSON, HTTPJSON},
 	Model:          {HTTPJSON, SSE, WS},
 }

@@ -16,21 +16,43 @@ import (
 	"github.com/wqfc09/unimi/core/contract/op"
 	"github.com/wqfc09/unimi/core/core/authz"
 	"github.com/wqfc09/unimi/core/core/dispatch"
+	"github.com/wqfc09/unimi/plugins/runtime-agent-env/cloud"
 )
 
-// apiKeyExecutionPolicy在真正的沙箱入口接通前，拒绝所有API key宿主执行能力。
-// CLI与已认证的人类节点路径仍由既有Authorizer决定。
-type apiKeyExecutionPolicy struct{ base authz.Authorizer }
+// 只有明确绑定的云端客户端能使用对端的 SSH、临时浏览器和桌面。
+type apiKeyExecutionPolicy struct {
+	base              authz.Authorizer
+	checkAgent        func(context.Context, authz.Request) error
+	developmentClient string
+	cloud             *cloud.Module
+}
 
 func (p apiKeyExecutionPolicy) Check(ctx context.Context, request authz.Request) error {
-	// Agent 的文件和命令工具由 SDK 在私有副本内执行；宿主入口绑定的是原工作区。
-	if authz.Identity(ctx).AgentThread != "" && (strings.HasPrefix(request.Operation, "fs.") || strings.HasPrefix(request.Operation, "exec.") || request.Operation == "snapshot.restore") {
-		return errs.New(errs.PermissionDenied, "agent_private_workspace_required", "Agent文件与命令操作须使用沙箱内工具，不能访问宿主原工作区入口")
+	if err := checkCloud(ctx, p.cloud, request.Operation); err != nil {
+		return err
 	}
-	if authz.Identity(ctx).AgentThread != "" && request.Operation == "work.cancel" {
-		return errs.New(errs.PermissionDenied, "agent_task_control_required", "Agent需通过线程管理入口中断执行，不能取消同一用户的其他宿主任务")
+	if err := checkDevelopment(ctx, p.developmentClient, request); err != nil {
+		return err
 	}
-	if authz.Identity(ctx).TokenHash != "" && request.Risk == op.RiskExec {
+	// 线程通过原生工具访问副本。目录、直接调用和 op.invoke 共用同一授权入口。
+	if authz.Identity(ctx).AgentThread != "" {
+		switch request.Operation {
+		case "tools.search", "plan.get", "plan.update", "inbox.list", "inbox.ack", "inbox.send", "note.add", "note.list":
+			if p.checkAgent == nil {
+				return errs.New(errs.PermissionDenied, "agent_check_unavailable", "缺少线程授权核验器")
+			}
+			if !request.Discovery {
+				if err := p.checkAgent(ctx, request); err != nil {
+					return err
+				}
+			}
+		case "work.cancel":
+			return errs.New(errs.PermissionDenied, "agent_task_control_required", "Agent需通过线程管理入口中断执行，不能取消同一用户的其他宿主任务")
+		default:
+			return errs.New(errs.PermissionDenied, "agent_private_workspace_required", "线程仅可使用获准的协作操作，文件和命令由沙箱内原生工具执行")
+		}
+	}
+	if authz.Identity(ctx).TokenHash != "" && request.Risk == op.RiskExec && (p.cloud == nil || !p.cloud.Allows(cloudCaller(ctx), request.Operation)) {
 		return errs.New(errs.Precondition, "sandbox_execution_unavailable", "当前API key入口尚未接通隔离执行，不能启动宿主命令或Agent")
 	}
 	return p.base.Check(ctx, request)
@@ -51,7 +73,7 @@ func validateMCPListen(address string) error {
 // newMCPHandler逐HTTP请求认证，不用MCP session或客户端自报字段建立身份。
 // authority 是客户端面监听地址；public 是 [listen].public_url，经 nginx 或 Cloudflare
 // 访问时 Host 与 Origin 为该地址（反代须透传 Host）。
-func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, authority string, public *url.URL, chat *chatOAuth) (http.Handler, error) {
+func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, authority string, public *url.URL, chat *chatOAuth, env *cloud.Module) (http.Handler, error) {
 	invokeSchema, err := mcpInvokeSchema()
 	if err != nil {
 		return nil, err
@@ -67,31 +89,50 @@ func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, author
 			toolMeta = mcp.Meta{"securitySchemes": []map[string]any{{"type": "oauth2", "scopes": []string{"mcp"}}}}
 		}
 		catalog := dispatcher.CallFromMCP(ctx, op.Request{Name: "tools.search", Args: json.RawMessage(`{}`)})
+		var instructions string
+		if env != nil {
+			instructions = env.Instructions(cloudCaller(ctx))
+		}
 		server := mcp.NewServer(&mcp.Implementation{Name: "unimi", Title: "Unimi", Description: "Workspace tasks and node status", Version: "0.1.0-alpha-dev"}, &mcp.ServerOptions{
+			Instructions: instructions,
 			Capabilities: &mcp.ServerCapabilities{
 				Tools:      &mcp.ToolCapabilities{ListChanged: false},
 				Resources:  &mcp.ResourceCapabilities{ListChanged: false},
 				Extensions: map[string]any{skillsExtension: map[string]any{}},
 			},
 		})
-		if err := registerSkills(server, skills); err != nil {
-			return nil, err
-		}
+		bound := env != nil && env.HasClient(cloudCaller(ctx))
 		if catalog.Err != nil {
 			return nil, catalog.Err
 		}
-		encoded, encodeErr := json.Marshal(catalog.Data)
-		var descriptions []op.Description
-		if encodeErr != nil || json.Unmarshal(encoded, &descriptions) != nil {
-			return nil, errs.New(errs.Internal, "mcp_catalog_invalid", "操作目录无法编码")
+		descriptions, ok := catalog.Data.([]op.Description)
+		if !ok {
+			return nil, errs.New(errs.Internal, "mcp_catalog_invalid", "工具目录无法读取")
+		}
+		var selected []skillManifest
+		if bound {
+			for _, s := range env.Skills(cloudCaller(ctx), descriptions) {
+				selected = append(selected, agentSkillManifest(s))
+			}
+		} else if authz.Identity(ctx).AgentThread == "" {
+			selected = skills
+		}
+		if err := registerSkills(server, selected); err != nil {
+			return nil, err
 		}
 		seenExternal := map[string]string{}
 		for _, description := range descriptions {
-			if description.Visibility != op.VisAlways || description.Idempotency == op.IdemKeyed {
+			if bound && !env.Basic(description.Name) {
+				continue
+			}
+			if description.Visibility != op.VisAlways || description.Idempotency == op.IdemKeyed && (!bound || description.Mode != op.ModeWork) {
 				continue
 			}
 			description := description
 			name := description.ExternalName
+			if bound {
+				name = env.ExternalName(description.Name)
+			}
 			if name == "" {
 				name = op.ExternalToolName(description.Name)
 			}
@@ -100,21 +141,36 @@ func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, author
 			}
 			seenExternal[name] = description.Name
 			schema := externalToolSchema(description)
+			if description.Idempotency == op.IdemKeyed {
+				schema = op.KeyedToolSchema(schema)
+			}
 			server.AddTool(&mcp.Tool{Meta: toolMeta, Name: name, Description: description.Summary, InputSchema: schema, Annotations: mcpAnnotations(description)}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				args, err := adaptExternalArguments(description.Name, request.Params.Arguments)
 				if err != nil {
 					return mcpOperationResult(op.Result{Err: err}), nil
 				}
-				return mcpOperationResult(dispatcher.CallFromMCP(ctx, op.Request{Name: description.Name, Args: args})), nil
+				req := op.Request{Name: description.Name, Args: args}
+				if description.Idempotency == op.IdemKeyed {
+					var fields map[string]json.RawMessage
+					if json.Unmarshal(args, &fields) != nil || json.Unmarshal(fields["idempotency_key"], &req.IdempotencyKey) != nil || strings.TrimSpace(req.IdempotencyKey) == "" || len(req.IdempotencyKey) > 128 {
+						return mcpOperationResult(op.Result{Err: errs.New(errs.InvalidInput, "idempotency_key_required", "批次需要 1 至 128 字节的幂等键")}), nil
+					}
+					delete(fields, "idempotency_key")
+					req.Args, _ = json.Marshal(fields)
+				}
+				return mcpOperationResult(dispatcher.CallFromMCP(ctx, req)), nil
 			})
 			// Keep the dotted alias during the MVP migration so existing MCP clients can
 			// finish a session while all new model-facing names use underscores.
-			if !viaOAuth && name != description.Name {
+			if !bound && !viaOAuth && name != description.Name {
 				legacy := description
 				server.AddTool(&mcp.Tool{Name: legacy.Name, Description: legacy.Summary, InputSchema: legacy.InputSchema, Annotations: mcpAnnotations(legacy)}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 					return mcpOperationResult(dispatcher.CallFromMCP(ctx, op.Request{Name: legacy.Name, Args: request.Params.Arguments})), nil
 				})
 			}
+		}
+		if bound {
+			return server, nil
 		}
 		invokeName := "op.invoke"
 		if viaOAuth {
@@ -165,12 +221,14 @@ func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, author
 			return
 		}
 		principal, err := tokens.Authenticate(r.Context(), fields[1])
+		mcpClient := principal.Client
 		viaOAuth := false
 		if err != nil && chat != nil {
 			info, oauthErr := chat.server.ValidateMCPAccessToken(r.Context(), fields[1], chat.resource)
 			if oauthErr == nil {
 				principal, err = tokens.DelegatedClientIdentity(r.Context(), info.Subject, info.DelegatingClient)
 				viaOAuth = err == nil
+				mcpClient = "oauth:" + info.ClientID
 			}
 		}
 		if err != nil {
@@ -178,6 +236,7 @@ func newMCPHandler(tokens *authz.Tokens, dispatcher *dispatch.Dispatcher, author
 			return
 		}
 		ctx := authz.WithPrincipal(r.Context(), principal)
+		ctx = context.WithValue(ctx, developmentOrigin{}, developmentCaller{mcp: mcpClient})
 		server, err := buildServer(ctx, viaOAuth)
 		if err != nil {
 			writeResult(w, op.Result{Err: errs.Normalize(err)})
@@ -251,13 +310,30 @@ func mcpAnnotations(description op.Description) *mcp.ToolAnnotations {
 	return &mcp.ToolAnnotations{ReadOnlyHint: description.Risk == op.RiskRead, DestructiveHint: boolPointer(description.Risk != op.RiskRead), IdempotentHint: description.Idempotency == op.IdemNatural || description.Idempotency == op.IdemKeyed, OpenWorldHint: boolPointer(description.Risk == op.RiskExec || description.Risk == op.RiskExternal)}
 }
 func mcpOperationResult(result op.Result) *mcp.CallToolResult {
+	var images []mcp.Content
+	failed := false
+	if response, ok := result.Data.(desktopReply); ok {
+		for _, img := range response.Images {
+			images = append(images, &mcp.ImageContent{MIMEType: img.MIMEType, Data: img.Data})
+		}
+		failed = response.Failed
+	}
 	data, err := json.Marshal(result)
 	if err != nil {
 		result = op.Result{Op: result.Op, Err: errs.New(errs.UnknownOutcome, "mcp_result_encoding", "操作已返回但结果无法编码，请查询原操作状态")}
 		result.Err.SideEffect = errs.SideEffectPossible
 		data, _ = json.Marshal(result)
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}, StructuredContent: json.RawMessage(data), IsError: result.Err != nil}
+	text := data
+	if response, ok := result.Data.(desktopReply); ok && len(response.Base64) > 0 {
+		for _, image := range response.Base64 {
+			response.ImageInfo = append(response.ImageInfo, image.Info)
+		}
+		response.Base64 = nil
+		result.Data = response
+		text, _ = json.Marshal(result)
+	}
+	return &mcp.CallToolResult{Content: append([]mcp.Content{&mcp.TextContent{Text: string(text)}}, images...), StructuredContent: json.RawMessage(data), IsError: failed || result.Err != nil}
 }
 
 // mcpInvokeSchema只描述既有op.Request字段，RawMessage args保持业务对象，不新增response_format或身份字段。

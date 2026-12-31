@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "cursor": {
+      "description": "合并输出的字节偏移，默认从头开始",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "id": {
+      "type": "string"
+    },
+    "work": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "work"
+  ],
+  "title": "plugins_unimi_tools_AttachInput",
+  "type": "object"
+}

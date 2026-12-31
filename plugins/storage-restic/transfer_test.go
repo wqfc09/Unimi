@@ -1,6 +1,7 @@
 package restic
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"strings"
@@ -17,12 +18,12 @@ func TestTransferArtifactExpiryCleansTemporaryDirectory(t *testing.T) {
 	if err := os.WriteFile(root+"/payload", []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	key := "transfer-expiry-test"
-	transferArtifactsMu.Lock()
-	transferArtifacts[key] = &transferArtifact{root: root, created: time.Now().Add(-transferArtifactTTL - time.Second), digest: archive.Digest{SizeBytes: 1, DigestSHA256: "x"}}
-	cleanupTransferArtifactsLocked(time.Now())
-	_, present := transferArtifacts[key]
-	transferArtifactsMu.Unlock()
+	key := objectCopyOffer().Request
+	cache := transferCache{pending: map[transportrole.SnapshotFetchRequest]*transferArtifact{key: {root: root, created: time.Now().Add(-transferArtifactTTL - time.Second)}}}
+	if err := cache.clear(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, present := cache.pending[key]
 	if present {
 		t.Fatal("过期传输产物仍在缓存")
 	}
@@ -143,5 +144,25 @@ func TestCopySnapshotObjectsWithEndpointRequiresLocalSourceResolution(t *testing
 	_, err := (&Store{}).CopySnapshotObjectsWithEndpoint(context.Background(), offer, endpoint, missing, nil, &testWork{})
 	if e := errs.Normalize(err); e.Code != errs.Precondition || e.Reason != "restic_source_required" {
 		t.Fatalf("unexpected unresolved endpoint error: %v", err)
+	}
+}
+
+func TestTransferRejectsWrongContentBeforeBackup(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(root+"/payload", []byte("B"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	digest, err := archive.CreateTarZstd(t.Context(), &buf, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer := objectCopyOffer()
+	offer.TransferMode = transportrole.TransferModeArchiveStream
+	offer.SizeBytes, offer.DigestSHA256 = digest.SizeBytes, digest.DigestSHA256
+	work := &testWork{}
+	_, err = (&Store{}).ImportTransferWithWork(t.Context(), offer, &buf, work)
+	if err == nil || errs.Normalize(err).Reason != "snapshot_transfer_revision_mismatch" || len(work.intents) != 0 {
+		t.Fatal("版本错误的归档进入了备份流程", err, work.intents)
 	}
 }

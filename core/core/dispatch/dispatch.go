@@ -4,6 +4,7 @@ package dispatch
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -196,7 +197,7 @@ func (d *Dispatcher) CallFromNode(ctx context.Context, id, parent ids.OpID, req 
 // general-purpose internal operation gateway.
 func nodeSyncOperation(name string) bool {
 	switch name {
-	case envelope.SyncSummary, envelope.SyncPull, envelope.SyncResync, envelope.SnapshotFetch:
+	case envelope.SyncSummary, envelope.SyncPull, envelope.SyncResync, envelope.SnapshotFetch, envelope.SnapshotInspect, "workspace.restore_file":
 		return true
 	default:
 		return false
@@ -357,7 +358,27 @@ func (d *Dispatcher) call(ctx context.Context, req op.Request, id, recordedParen
 		if reg.def.Idempotency == op.IdemKeyed {
 			spec.IdempotencyKey = req.IdempotencyKey
 		}
-		if prepare != nil || principal.TokenHash != "" {
+		if prepared.WorkScope != "" {
+			if prepared.PersistPlan {
+				spec.Plan = gateRequest.Args
+			}
+			// 远程 Workspace 不登记为入口机的本地资源。任务归属与请求摘要随创建事务写入。
+			spec.ProviderRef = fmt.Sprintf("%s:%s:%x", reg.plugin, prepared.WorkScope, sha256.Sum256(gateRequest.Args))
+			if spec.IdempotencyKey != "" {
+				spec.IdempotencyKey = prepared.WorkScope + ":" + spec.IdempotencyKey
+			}
+			spec.OnReplay = func(replayCtx context.Context, original ids.OpID) error {
+				var ref string
+				if err := d.db.QueryRowContext(replayCtx, "SELECT provider_ref FROM work WHERE op=?", original).Scan(&ref); err != nil {
+					return err
+				}
+				if ref != spec.ProviderRef {
+					return errs.New(errs.Conflict, "work_request_mismatch", "请勿用相同的幂等键提交不同的批次")
+				}
+				return nil
+			}
+			ctx = prepared.WorkContext
+		} else if prepare != nil || principal.TokenHash != "" {
 			spec.OnReplay = func(replayCtx context.Context, original ids.OpID) error {
 				var workspace string
 				replayErr := d.db.QueryRowContext(replayCtx, `SELECT COALESCE(workspace,'') FROM work WHERE op=?`, original).Scan(&workspace)
@@ -400,6 +421,9 @@ func (d *Dispatcher) call(ctx context.Context, req op.Request, id, recordedParen
 	}
 	execute := func() op.Result {
 		budget := reg.def.Timeout
+		if prepared.WorkStepTimeout > 0 {
+			budget = prepared.WorkStepTimeout
+		}
 		if budget == 0 {
 			budget = 10 * time.Second
 		}

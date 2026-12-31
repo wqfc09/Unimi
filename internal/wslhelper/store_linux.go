@@ -12,21 +12,26 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func storeDirectory(home string, create bool) (string, error) {
+// CheckHome 检查启动和状态查询共用的 Linux 身份与目录边界。
+func CheckHome(home string) error {
 	if !validLinuxPath(home) {
-		return "", errors.New("需要 WSL 用户拥有的私有 Linux Home 绝对路径")
+		return errors.New("需要 WSL 用户拥有的私有 Linux Home 绝对路径")
 	}
 	actual, err := filepath.EvalSymlinks(home)
 	if err != nil || actual != home {
-		return "", errors.New("WSL Home 必须已存在，且路径不得穿过符号链接")
+		return errors.New("WSL Home 必须已存在，且路径不得穿过符号链接")
 	}
 	if os.Geteuid() == 0 {
-		return "", errors.New("WSL 导入须使用普通 Linux 用户")
+		return errors.New("WSL 操作须使用普通 Linux 用户，请通过 --user 选择账户")
 	}
 	if err := privateDirectory(home); err != nil {
-		return "", err
+		return err
 	}
-	if err := requireLinuxFilesystem(home); err != nil {
+	return requireLinuxFilesystem(home)
+}
+
+func storeDirectory(home string, create bool) (string, error) {
+	if err := CheckHome(home); err != nil {
 		return "", err
 	}
 	parent := filepath.Join(home, importsName)

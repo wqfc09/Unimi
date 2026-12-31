@@ -160,7 +160,8 @@ const (
 	SyncResync  = "sync.resync"  // 完整资源重同步内部操作。
 	// SnapshotFetch is a narrowly allowlisted source-side transfer request.
 	// It is not part of the generic sync event stream.
-	SnapshotFetch = "snapshot.fetch"
+	SnapshotFetch   = "snapshot.fetch"
+	SnapshotInspect = "snapshot.inspect"
 )
 
 // Summary 是各复制资源的最新序号摘要。

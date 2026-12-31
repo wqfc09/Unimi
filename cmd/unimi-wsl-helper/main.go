@@ -55,12 +55,19 @@ func command(run wslhelper.Runner) *cobra.Command {
 	bindTarget(serveCmd, &start)
 	serveCmd.Flags().StringVar(&imported, "import", "", "目标发行版中的 import_id")
 	_ = serveCmd.MarkFlagRequired("import")
-	root.AddCommand(importCmd, serveCmd)
+	var status wslhelper.Target
+	statusCmd := &cobra.Command{Use: "status", Short: "查询指定 WSL Home 的 local.status", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		return wslhelper.Status(cmd.Context(), run, status, cmd.OutOrStdout(), cmd.ErrOrStderr())
+	}}
+	bindTarget(statusCmd, &status)
+	statusCmd.Flags().Bool("json", true, "输出 Linux unimi 的完整 JSON 结果")
+	root.AddCommand(importCmd, serveCmd, statusCmd)
 	return root
 }
 
 func bindTarget(cmd *cobra.Command, target *wslhelper.Target) {
 	cmd.Flags().StringVar(&target.Distribution, "distro", "", "已安装的 WSL 发行版名")
+	cmd.Flags().StringVar(&target.User, "user", "", "WSL 普通 Linux 用户名，省略时使用发行版默认用户")
 	cmd.Flags().StringVar(&target.Home, "home", "", "WSL 内已存在的私有 Unimi Home 绝对路径")
 	cmd.Flags().StringVar(&target.Unimi, "unimi", wslhelper.DefaultUnimiPath, "WSL 内 Linux 版 unimi 可执行文件的绝对路径")
 	_ = cmd.MarkFlagRequired("distro")

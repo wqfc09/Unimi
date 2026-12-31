@@ -1,0 +1,101 @@
+name: Platform packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test Windows paths, archives and helper arguments
+        run: go test -count=1 -v ./cmd/unimi-wsl-helper ./internal/wslhelper
+      - name: Check PowerShell launcher syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'scripts/lan/Start-Unimi.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
+      - name: Test tray menu logic
+        working-directory: desktop/companion
+        env:
+          GOWORK: 'off'
+        run: go test -mod=readonly -count=1 -v .
+
+  package:
+    needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x64
+            bundle: Unimi-WSL-Windows-x64
+          - runner: ubuntu-latest
+            target: arm64
+            bundle: Unimi-WSL-Windows-arm64
+          - runner: macos-latest
+            target: mac
+            bundle: Unimi-LAN-Mac-arm64
+    name: ${{ matrix.bundle }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.7.0'
+      - name: Build the embedded web app
+        working-directory: web
+        run: |
+          npm exec --yes --package=pnpm@11.3.0 -- pnpm install --frozen-lockfile
+          npm exec --yes --package=pnpm@11.3.0 -- pnpm build
+          test -s build/index.html
+      - name: Test standalone filesystem and LAN integration
+        if: matrix.target != 'arm64'
+        run: |
+          (cd unimifs && GOWORK=off go test -mod=readonly ./...)
+          go test ./cmd/unimifs ./integration -run '^Test(Project.*|LANLedger)$'
+          go test ./internal/app -run '^Test(WSLControlOnly|WSLGuestLANPrefixes|LANClusterLoopback|LANOnlyTransferAfterChannelReplacement)$'
+      - name: Test the Mac companion
+        if: matrix.target == 'mac'
+        working-directory: desktop/companion
+        env:
+          GOWORK: 'off'
+        run: go test -mod=readonly .
+      - name: Build and inspect ZIP
+        run: |
+          bash scripts/lan/build.sh "$RUNNER_TEMP/packages" "${{ matrix.target }}"
+          file="$RUNNER_TEMP/packages/${{ matrix.bundle }}.zip"
+          unzip -tq "$file"
+          test "$(unzip -p "$file" '*/REVISION')" = "$GITHUB_SHA"
+          shasum -a 256 "$file" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/packages/${{ matrix.bundle }}.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7

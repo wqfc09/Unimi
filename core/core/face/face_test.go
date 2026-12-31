@@ -21,6 +21,9 @@ func TestMountRejectsFramingOutsideFace(t *testing.T) {
 	if err := client.Mount("GET /api/events", SSE, http.NotFoundHandler()); err != nil {
 		t.Fatal(err)
 	}
+	if err := client.Mount("GET /node", TerminalWS, http.NotFoundHandler()); err == nil {
+		t.Fatal("terminal framing on non-terminal route")
+	}
 	if err := client.Mount("GET /node", WS, http.NotFoundHandler()); err == nil {
 		t.Fatal("client face accepted ws")
 	}

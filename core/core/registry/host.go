@@ -89,7 +89,7 @@ func (h *pluginHost) validatePrepared() error {
 		return errs.New(errs.Precondition, "role_declaration_mismatch", "实际登记角色与 Manifest 不一致")
 	}
 	h.sealed = true
-	return nil
+	return h.validateAgentOperations()
 }
 
 func (h *pluginHost) validateSubscriptions() error {

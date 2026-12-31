@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "offset": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "path": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "revision": {
+      "type": "string"
+    },
+    "workspace": {
+      "description": "指定已登记工作区时，路径相对于该根",
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "offset",
+    "revision"
+  ],
+  "title": "plugins_filesystem_files_TransferReadInput",
+  "type": "object"
+}

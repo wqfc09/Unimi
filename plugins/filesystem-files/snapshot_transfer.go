@@ -50,6 +50,11 @@ func (m *CheckoutManager) ReconcileSnapshotForStorage(ctx context.Context, in sn
 // boundary. The fetcher must materialize the logical snapshot in the target
 // Storage provider before a checkout or Replica is prepared.
 func (m *CheckoutManager) FetchSnapshotForStorage(ctx context.Context, in transportrole.SnapshotFetchRequest) (transportrole.SnapshotFetchReceipt, error) {
+	return m.fetchSnapshot(ctx, in, nil)
+}
+
+// 导入必须归属于本次准备的 Work，避免把 Work 绑定到共享的节点连接上。
+func (m *CheckoutManager) fetchSnapshot(ctx context.Context, in transportrole.SnapshotFetchRequest, w host.WorkHandle) (transportrole.SnapshotFetchReceipt, error) {
 	if err := in.Validate(); err != nil {
 		return transportrole.SnapshotFetchReceipt{}, errs.New(errs.InvalidInput, "snapshot_fetch_request_invalid", "跨节点快照请求必须使用完整的逻辑引用")
 	}
@@ -62,7 +67,15 @@ func (m *CheckoutManager) FetchSnapshotForStorage(ctx context.Context, in transp
 	if m.snapshotFetch == nil {
 		return transportrole.SnapshotFetchReceipt{}, errs.New(errs.Unavailable, "cross_node_snapshot_transfer_unavailable", "当前没有可用的跨节点快照传输实现")
 	}
-	receipt, err := m.snapshotFetch.FetchSnapshot(ctx, in)
+	var receipt transportrole.SnapshotFetchReceipt
+	var err error
+	if fetcher, ok := m.snapshotFetch.(interface {
+		FetchSnapshotWithWork(context.Context, transportrole.SnapshotFetchRequest, host.WorkHandle) (transportrole.SnapshotFetchReceipt, error)
+	}); ok && w != nil {
+		receipt, err = fetcher.FetchSnapshotWithWork(ctx, in, w)
+	} else {
+		receipt, err = m.snapshotFetch.FetchSnapshot(ctx, in)
+	}
 	if err != nil {
 		return transportrole.SnapshotFetchReceipt{}, err
 	}
@@ -106,7 +119,7 @@ func (m *CheckoutManager) PrepareReplicaOnStorage(ctx context.Context, in Replic
 	request := CheckoutRequest{ID: in.CheckoutID, Workspace: in.Workspace, Snapshot: in.Snapshot, Requester: in.Owner}
 	checkout, err := m.record(ctx, request.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		if _, err := m.FetchSnapshotForStorage(ctx, transportrole.SnapshotFetchRequest{Workspace: in.Workspace, Snapshot: in.Snapshot, Revision: in.Revision, SourceNode: in.SourceNode, TargetNode: in.TargetNode}); err != nil {
+		if _, err := m.fetchSnapshot(ctx, transportrole.SnapshotFetchRequest{Workspace: in.Workspace, Snapshot: in.Snapshot, Revision: in.Revision, SourceNode: in.SourceNode, TargetNode: in.TargetNode}, w); err != nil {
 			return replica.BaselineReceipt{}, replica.ReplicaReceipt{}, err
 		}
 		checkout, err = m.checkout(ctx, request, w, true)

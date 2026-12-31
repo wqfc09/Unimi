@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "path": {
+      "description": "dev_context 返回的文件相对路径",
+      "type": "string"
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "title": "plugins_development_ReadInput",
+  "type": "object"
+}

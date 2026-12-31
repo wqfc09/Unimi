@@ -105,7 +105,7 @@ func (i *AgentTokenIssuer) Issue(ctx context.Context, in AgentTokenOptions) (Iss
 			profile = "read_only"
 		}
 		var err error
-		issued, err = t.issue(ctx, tx, p.ID, "agent@"+in.Thread, profile, scopes, in.ExpiresAt, in.Thread)
+		issued, err = t.issue(ctx, tx, p.ID, "agent@"+in.Thread, profile, scopes, in.ExpiresAt, in.Thread, false)
 		return err
 	})
 	if err != nil {

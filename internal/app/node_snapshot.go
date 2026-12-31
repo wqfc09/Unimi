@@ -107,9 +107,13 @@ func validateSnapshotFetchSource(ctx context.Context, node string, resources hos
 // request fields through peer.Channel and accepts a validated opaque receipt.
 type nodeSnapshotFetcher struct {
 	channels *nodeChannels
+	wire     *snapshotWire
 }
 
 func (f nodeSnapshotFetcher) FetchSnapshot(ctx context.Context, request transportrole.SnapshotFetchRequest) (transportrole.SnapshotFetchReceipt, error) {
+	if f.wire != nil {
+		return transportrole.SnapshotFetchReceipt{}, errs.New(errs.Precondition, "work_required", "节点归档导入需要原始 Work")
+	}
 	if f.channels == nil {
 		return transportrole.SnapshotFetchReceipt{}, errs.New(errs.Unavailable, "cross_node_snapshot_transfer_unavailable", "节点通道尚未接入")
 	}
@@ -125,7 +129,7 @@ func (f nodeSnapshotFetcher) FetchSnapshot(ctx context.Context, request transpor
 	if f.channels.syncPrincipal == "" {
 		return transportrole.SnapshotFetchReceipt{}, errs.New(errs.Unavailable, "snapshot_fetch_principal_unavailable", "节点通道尚未准备来源主体")
 	}
-	channel, err := f.channels.connectionContext(ctx, request.SourceNode)
+	channel, err := f.channels.connectionFor(ctx, request.SourceNode, "bulk")
 	if err != nil {
 		return transportrole.SnapshotFetchReceipt{}, err
 	}

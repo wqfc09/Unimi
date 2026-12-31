@@ -88,6 +88,9 @@ func (f *mcpFixture) connect(t *testing.T, key, version string) *mcp.ClientSessi
 	transport := &http.Transport{Proxy: nil}
 	t.Cleanup(transport.CloseIdleConnections)
 	client := mcp.NewClient(&mcp.Implementation{Name: "unimi-mcp-acceptance", Version: "1"}, nil)
+	if err := mcp.AddSendingCustomMethod[*mcp.ReadResourceParams, *skillGetResult](client, "skills/get"); err != nil {
+		t.Fatal(err)
+	}
 	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: "http://" + f.address + "/mcp", HTTPClient: &http.Client{Transport: &mcpKeyTransport{key: key, base: transport, legacySession: "old-session-is-not-auth"}, Timeout: 20 * time.Second}, DisableStandaloneSSE: true, MaxRetries: -1}, &mcp.ClientSessionOptions{ProtocolVersion: version})
 	if err != nil {
 		t.Fatal("official MCP client connect", err)

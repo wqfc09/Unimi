@@ -119,7 +119,10 @@ func report(next, current Values) (Report, error) {
 	if !reflect.DeepEqual(next.MCPClients, current.MCPClients) {
 		r.NeedsRestart = append(r.NeedsRestart, "mcp_clients")
 	}
-	if !slices.Equal(next.Peers, current.Peers) {
+	if !reflect.DeepEqual(next.Topology, current.Topology) {
+		r.NeedsRestart = append(r.NeedsRestart, "topology")
+	}
+	if !reflect.DeepEqual(next.Peers, current.Peers) {
 		r.NeedsRestart = append(r.NeedsRestart, "peers")
 	}
 	return r, nil
@@ -216,7 +219,7 @@ func insertSnapshot(ctx context.Context, tx *sql.Tx, s Snapshot) error {
 	if err != nil {
 		return err
 	}
-	networkJSON, err := json.Marshal(network{Listen: s.Listen, Peers: s.Peers, MCPClients: s.MCPClients})
+	networkJSON, err := json.Marshal(network{Topology: s.Topology, Listen: s.Listen, Peers: s.Peers, MCPClients: s.MCPClients})
 	if err != nil {
 		return err
 	}
@@ -252,6 +255,7 @@ func readSnapshot(ctx context.Context, q queryer, query string, args ...any) (Sn
 	if err := json.Unmarshal([]byte(networkJSON), &stored); err != nil {
 		return Snapshot{}, err
 	}
+	s.Topology = stored.Topology
 	s.Listen, s.Peers, s.MCPClients = stored.Listen, stored.Peers, stored.MCPClients
 	candidate, err := Checked(s.Values)
 	if err != nil {

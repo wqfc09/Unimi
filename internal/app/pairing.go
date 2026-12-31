@@ -28,8 +28,11 @@ import (
 
 // ServeOptions 的节点监听与显式路由仅在当前进程生效，不写入配置。
 type ServeOptions struct {
-	PeerListen string
-	PeerRoutes map[string]string
+	SSHFrom, SSHTo []string
+	RestoreConfig  string
+	TerminalConfig string
+	PeerListen     string
+	PeerRoutes     map[string]string
 	// PeerRouteCandidates keeps the legacy PeerRoutes single-address form
 	// compatible while allowing ordered fallback endpoints per node.
 	PeerRouteCandidates map[string][]string

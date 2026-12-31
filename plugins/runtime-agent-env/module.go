@@ -4,6 +4,7 @@ package agentenv
 import (
 	"context"
 	"crypto/sha256"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -328,11 +329,16 @@ func (m *Module) Compose(ctx context.Context, req agentenv.ComposeRequest) (agen
 	if err := writePiModelFile(configDir, modelFile); err != nil {
 		return agentenv.EnvSpec{}, m.rollbackCompose(ctx, request.Run, root, state, errs.Wrap(err, errs.Unavailable, "agent_config_write_failed", "无法准备本线程只读 Pi 配置"))
 	}
+	skillDir, skills, err := installSkills(root)
+	if err != nil {
+		return agentenv.EnvSpec{}, m.rollbackCompose(ctx, request.Run, root, state, errs.Wrap(err, errs.Unavailable, "agent_skills_write_failed", "无法准备线程技能目录"))
+	}
 	spec := agentenv.EnvSpec{
 		EnvVersion: m.config.EnvVersion,
 		Home:       filepath.Join(sessionDir, "home"),
 		Paths: []agentenv.PathSpec{
 			{Path: configDir, Mode: agentenv.PathReadWrite},
+			{Path: skillDir, Mode: agentenv.PathReadOnly},
 			{Path: sessionDir, Mode: agentenv.PathReadWrite},
 			{Path: filepath.Join(sessionDir, "home"), Mode: agentenv.PathReadWrite},
 		},
@@ -354,7 +360,7 @@ func (m *Module) Compose(ctx context.Context, req agentenv.ComposeRequest) (agen
 			},
 		},
 		MCP:    []runtime.MCPServer{server},
-		Skills: []string{},
+		Skills: skills,
 		Hooks:  []string{},
 		Env:    map[string]string{},
 	}
@@ -497,6 +503,28 @@ func piModelsFile(endpoint model.Endpoint, route string) ([]byte, error) {
 		return nil, errs.Wrap(err, errs.Internal, "agent_config_encode_failed", "无法生成 Pi 模型配置")
 	}
 	return append(data, '\n'), nil
+}
+
+//go:embed skills/*/SKILL.md
+var skillFiles embed.FS
+
+// 独立于可写 Pi 配置，由沙箱只读挂载，随本次运行回收。
+func installSkills(root string) (string, []string, error) {
+	dir := filepath.Join(root, "skills")
+	ids := []string{"unimi-run", "unimi-checkpoint"}
+	for _, id := range ids {
+		data, err := skillFiles.ReadFile("skills/" + id + "/SKILL.md")
+		if err != nil {
+			return "", nil, err
+		}
+		if err := os.MkdirAll(filepath.Join(dir, id), 0700); err != nil {
+			return "", nil, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, id, "SKILL.md"), data, 0400); err != nil {
+			return "", nil, err
+		}
+	}
+	return dir, ids, nil
 }
 
 func writePiModelFile(directory string, data []byte) error {

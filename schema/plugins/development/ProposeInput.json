@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "content": {
+      "description": "修改后的完整 UTF-8 文本，最多 128 KiB",
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "revision": {
+      "description": "dev_read 返回的当前版本",
+      "type": "string"
+    },
+    "summary": {
+      "description": "说明修改目的，供项目主人审阅",
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "revision",
+    "content",
+    "summary"
+  ],
+  "title": "plugins_development_ProposeInput",
+  "type": "object"
+}

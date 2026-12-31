@@ -49,6 +49,7 @@ func SendAttempted(err error) bool {
 // Channel 是已完成TLS与签名互验的双向连接，同一连接允许并行调用。
 // 只有内部readLoop读取WebSocket；成熟库负责并发写入和控制帧。
 type Channel struct {
+	socket   SocketPath
 	manager  *Channels
 	conn     *ws.Conn
 	session  Session
@@ -58,15 +59,25 @@ type Channel struct {
 	once     sync.Once
 	mu       sync.Mutex
 	failure  error
+	ssh      map[string]*sshFlow
 	pending  map[ids.MessageID]*channelPending
 	lastSeen time.Time
 }
 
-func (m *Channels) newChannel(ctx context.Context, conn *ws.Conn, session Session) *Channel {
+func (m *Channels) newChannel(ctx context.Context, conn *ws.Conn, session Session, socket SocketPath) *Channel {
 	ctx, cancel := context.WithCancel(ctx)
-	c := &Channel{manager: m, conn: conn, session: session, ctx: ctx, cancel: cancel, done: make(chan struct{}), pending: make(map[ids.MessageID]*channelPending), lastSeen: time.Now()}
+	c := &Channel{socket: socket, manager: m, conn: conn, session: session, ctx: ctx, cancel: cancel, done: make(chan struct{}), pending: make(map[ids.MessageID]*channelPending), lastSeen: time.Now()}
+	c.ctx = context.WithValue(c.ctx, channelContextKey{}, c)
 	go c.readLoop()
 	go c.heartbeat()
+	return c
+}
+
+type channelContextKey struct{}
+
+// TransferChannel 取出本次请求和二进制帧共享的已认证连接，不能切换到同节点的另一条连接。
+func TransferChannel(ctx context.Context) *Channel {
+	c, _ := ctx.Value(channelContextKey{}).(*Channel)
 	return c
 }
 
@@ -263,6 +274,11 @@ func (c *Channel) CallSync(ctx context.Context, principal, name string, args any
 // provider path, secret, lease, or other transport credential crosses the
 // envelope.
 func (c *Channel) CallSnapshotFetch(ctx context.Context, principal string, in transportrole.SnapshotFetchRequest) (transportrole.SnapshotFetchReceipt, error) {
+	return c.CallBoundSnapshotFetch(ctx, principal, in, ids.NewOp())
+}
+
+// CallBoundSnapshotFetch 允许目标在发出请求前按操作编号登记接收者。
+func (c *Channel) CallBoundSnapshotFetch(ctx context.Context, principal string, in transportrole.SnapshotFetchRequest, operation ids.OpID) (transportrole.SnapshotFetchReceipt, error) {
 	if err := in.Validate(); err != nil {
 		return transportrole.SnapshotFetchReceipt{}, errs.New(errs.InvalidInput, "snapshot_fetch_request_invalid", "跨节点快照请求必须使用完整的逻辑引用")
 	}
@@ -290,7 +306,7 @@ func (c *Channel) CallSnapshotFetch(ctx context.Context, principal string, in tr
 		deadline = requested
 	}
 	message := newMessage(envelope.Request, c.manager.handshakes.card.Node, c.session.Node, "", envelope.RequestBody{Name: envelope.SnapshotFetch, Args: args})
-	message.Op = ids.NewOp()
+	message.Op = operation
 	message.Principal = principal
 	message.Deadline = deadline
 	response, err := c.Call(ctx, message, op.RiskWrite)
@@ -359,6 +375,13 @@ func (c *Channel) readLoop() {
 			return
 		}
 		if kind == ws.MessageBinary {
+			if len(data) > 0 && data[0] == sshMarker {
+				if err := c.receiveSSH(data[1:]); err != nil {
+					c.stop(err)
+					return
+				}
+				continue
+			}
 			frame, frameErr := transportrole.ParseTransferFrame(data)
 			if frameErr != nil {
 				c.stop(errs.New(errs.InvalidInput, "transfer_frame_invalid", "节点传输帧格式无效"))

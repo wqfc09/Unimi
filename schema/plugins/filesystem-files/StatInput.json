@@ -6,6 +6,10 @@
       "description": "配置根目录内的相对路径，或属于配置根目录的本机绝对路径",
       "minLength": 1,
       "type": "string"
+    },
+    "workspace": {
+      "description": "指定已登记工作区时，路径相对于该根",
+      "type": "string"
     }
   },
   "required": [

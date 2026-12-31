@@ -10,13 +10,14 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/wqfc09/unimi/core/contract/manifest"
 )
 
 const skillsExtension = "io.modelcontextprotocol/skills"
 
 // 只发布随程序审阅和打包的 Markdown，工作区内容不进入技能目录。
 //
-//go:embed skills/*/SKILL.md
+//go:embed skills/unimi-inspect/SKILL.md skills/unimi-work/SKILL.md skills/unimi-workspace/SKILL.md
 var skillFiles embed.FS
 
 type skillMetadata struct {
@@ -119,4 +120,11 @@ func registerSkills(server *mcp.Server, skills []skillManifest) error {
 		}
 		return nil, mcp.ResourceNotFoundError(p.URI)
 	})
+}
+
+// 与 env_skill 共用已注册的受信技能声明。
+func agentSkillManifest(s manifest.AgentSkill) skillManifest {
+	text := "---\nname: " + s.ID + "\ndescription: " + s.Summary + "\n---\n\n" + s.Instructions + "\n"
+	uri := "skill://" + s.ID + "/SKILL.md"
+	return skillManifest{URI: uri, Frontmatter: skillMetadata{Name: s.ID, Description: s.Summary}, Resources: []skillFile{{URI: uri, Size: len(text), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(text)))}}, text: text}
 }

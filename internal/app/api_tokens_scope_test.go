@@ -2,12 +2,16 @@ package app
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/wqfc09/unimi/core/contract/errs"
 	"github.com/wqfc09/unimi/core/contract/ids"
 	"github.com/wqfc09/unimi/core/contract/op"
 	"github.com/wqfc09/unimi/core/core/authz"
+	"github.com/wqfc09/unimi/core/core/dispatch"
 	"github.com/wqfc09/unimi/core/core/obs"
 	"github.com/wqfc09/unimi/core/core/work"
 	collab "github.com/wqfc09/unimi/plugins/collaboration-collab"
@@ -84,6 +88,41 @@ func TestAPITokenScopePreparerBindsFilesWorkAndOperationOwner(t *testing.T) {
 	check(otherProject, "work.status", work.WorkInput{Work: string(id)}, false)
 	check(otherProject, "op.status", obs.TraceInput{Op: string(operation)}, false)
 	check(a, "op.trace", obs.TraceInput{Op: string(operation)}, false)
+	// 第二主体仅获 B 的读取权。通过真实调度检查 A 的资源、任务、回执及主机管理。
+	reader := string(ids.NewPrincipal())
+	if _, err := f.state.DB().Exec(`INSERT INTO authz_principal(id,label,is_owner,created_at) VALUES(?,'reader',0,1)`, reader); err != nil {
+		t.Fatal(err)
+	}
+	key, err := tokens.Issue(owner, authz.TokenIssueOptions{Label: "reader", Principal: reader, Scopes: []authz.TokenScope{{Workspace: "ws_b", Risk: []op.Risk{op.RiskRead}}}, ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := tokens.Authenticate(context.Background(), key.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := authz.WithPrincipal(context.Background(), other)
+	recorder := obs.New(f.state.DB(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	f.dispatcher = dispatch.New(f.state.DB(), recorder, "node_test", authz.NewScopedPolicy(tokens, authz.NewDelegations(f.state, "node_test")))
+	f.dispatcher.BindPrepare(prepare)
+	defs := append(f.resources.Definitions(), f.manager.Definitions()...)
+	if err := f.dispatcher.Publish("core", append(defs, recorder.Definitions()...), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.call(t, caller, "workspace.status", map[string]string{"workspace": "ws_b"}, ""); got.Err != nil || got.Data == nil {
+		t.Fatalf("granted workspace rejected: %+v", got)
+	}
+	for name, args := range map[string]map[string]string{
+		"workspace.status": {"workspace": "ws_a"},
+		"candidate.list":   {"workspace": "ws_a"},
+		"work.status":      {"work": string(id)},
+		"op.status":        {"op": string(operation)},
+		"node.revoke":      {"node": "node_test"},
+	} {
+		if got := f.call(t, caller, name, args, ""); got.Err == nil || got.Err.Code != errs.PermissionDenied || got.Data != nil {
+			t.Fatalf("second principal %s: %+v", name, got)
+		}
+	}
 	if _, err := f.state.DB().Exec(`UPDATE res_workspace SET state='archived' WHERE id='ws_a'`); err != nil {
 		t.Fatal(err)
 	}

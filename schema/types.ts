@@ -58,6 +58,7 @@ export interface core_core_janitor_RunInput {
 }
 
 export interface core_core_obs_TraceInput {
+  "workspace"?: string;
   "op": string;
 }
 
@@ -241,6 +242,18 @@ export interface plugins_agent_TurnInput {
   "message": string;
 }
 
+export interface plugins_browser_PlaywrightInput {
+  "id": string;
+  "url": string;
+  "steps"?: {
+  "action": "click" | "fill" | "press" | "wait";
+  "selector": string;
+  "value"?: string;
+}[];
+  "selector": string;
+  "extract": "text" | "count";
+}
+
 export interface plugins_collaboration_collab_AckInput {
   "message": string;
 }
@@ -309,6 +322,43 @@ export interface plugins_computer_use_TypeInput {
   "text": string;
 }
 
+export interface plugins_computer_use_agent_CUAReferenceInput {
+  "id": string;
+}
+
+export interface plugins_computer_use_agent_CUAResetInput {
+  "id": string;
+  "session": string;
+}
+
+export interface plugins_computer_use_agent_CUARunInput {
+  "image_mode"?: "auto" | "original" | "jpeg" | "base64" | "link";
+  "id": string;
+  "session": string;
+  "code": string;
+  "description": string;
+}
+
+export interface plugins_development_ContextInput {
+
+}
+
+export interface plugins_development_DecisionInput {
+  "id": string;
+  "decision": string;
+}
+
+export interface plugins_development_ProposeInput {
+  "path": string;
+  "revision": string;
+  "content": string;
+  "summary": string;
+}
+
+export interface plugins_development_ReadInput {
+  "path": string;
+}
+
 export interface plugins_execution_exec_AttachInput {
   "work": string;
   "cursor"?: number;
@@ -333,7 +383,24 @@ export interface plugins_execution_exec_RunInput {
   "pty"?: boolean;
 }
 
+export interface plugins_filesystem_files_EditInput {
+  "workspace": string;
+  "path": string;
+  "old": string;
+  "new": string;
+  "revision": string;
+}
+
+export interface plugins_filesystem_files_ExcerptInput {
+  "workspace": string;
+  "path": string;
+  "query"?: string;
+  "offset"?: number;
+  "limit"?: number;
+}
+
 export interface plugins_filesystem_files_ListInput {
+  "workspace"?: string;
   "path": string;
   "recursive"?: boolean;
 }
@@ -352,6 +419,7 @@ export interface plugins_filesystem_files_ReadBatchInput {
 }
 
 export interface plugins_filesystem_files_ReadInput {
+  "workspace"?: string;
   "path": string;
   "range"?: {
   "start": number;
@@ -369,7 +437,25 @@ export interface plugins_filesystem_files_SearchInput {
 }
 
 export interface plugins_filesystem_files_StatInput {
+  "workspace"?: string;
   "path": string;
+}
+
+export interface plugins_filesystem_files_TransferReadInput {
+  "workspace"?: string;
+  "path": string;
+  "offset": number;
+  "revision": string;
+}
+
+export interface plugins_filesystem_files_TransferWriteInput {
+  "workspace"?: string;
+  "path": string;
+  "if_revision": string;
+  "session": string;
+  "offset": number;
+  "size": number;
+  "data": string;
 }
 
 export interface plugins_filesystem_files_WorkspaceCheckoutInput {
@@ -378,12 +464,134 @@ export interface plugins_filesystem_files_WorkspaceCheckoutInput {
 }
 
 export interface plugins_filesystem_files_WriteInput {
+  "workspace"?: string;
   "path": string;
   "content": string;
   "if_revision": string;
 }
 
+export interface plugins_filesystem_files_agent_EditInput {
+  "id": string;
+  "path": string;
+  "old": string;
+  "new": string;
+  "revision": string;
+}
+
+export interface plugins_filesystem_files_agent_GitInput {
+  "id": string;
+}
+
+export interface plugins_filesystem_files_agent_ListInput {
+  "id": string;
+  "path": string;
+}
+
+export interface plugins_filesystem_files_agent_ReadInput {
+  "offset"?: number;
+  "limit"?: number;
+  "query"?: string;
+  "id": string;
+  "path": string;
+}
+
+export interface plugins_filesystem_files_agent_WriteInput {
+  "id": string;
+  "path": string;
+  "content": string;
+  "revision": string;
+}
+
+export interface plugins_runtime_agent_env_cloud_AdminCancelInput {
+  "id": string;
+  "work": string;
+}
+
+export interface plugins_runtime_agent_env_cloud_ContextInput {
+
+}
+
+export interface plugins_runtime_agent_env_cloud_DescribeInput {
+  "id": string;
+  "tool": string;
+}
+
+export interface plugins_runtime_agent_env_cloud_InspectInput {
+  "id": string;
+}
+
+export interface plugins_runtime_agent_env_cloud_InvokeInput {
+  "id": string;
+  "tool": string;
+  "args": Record<string, unknown>;
+}
+
+export interface plugins_runtime_agent_env_cloud_SearchInput {
+  "id": string;
+  "category"?: string;
+  "query"?: string;
+}
+
+export interface plugins_runtime_agent_env_cloud_SetInput {
+  "id": string;
+  "enabled": boolean;
+}
+
+export interface plugins_runtime_agent_env_cloud_SkillInput {
+  "id": string;
+  "skill": string;
+}
+
+export interface plugins_runtime_agent_env_cloud_StatusInput {
+
+}
+
 export interface plugins_testing_echo_Input {
   "message": string;
   "child"?: boolean;
+}
+
+export interface plugins_transport_ssh_SFTPInput {
+  "offset"?: number;
+  "id": string;
+  "path": string;
+}
+
+export interface plugins_transport_ssh_SSHInput {
+  "id": string;
+  "command": string;
+}
+
+export interface plugins_unimi_tools_AttachInput {
+  "id": string;
+  "work": string;
+  "cursor"?: number;
+}
+
+export interface plugins_unimi_tools_BatchInput {
+  "id": string;
+  "steps": {
+  "tool": string;
+  "args": Record<string, unknown>;
+}[];
+}
+
+export interface plugins_unimi_tools_ListInput {
+  "id": string;
+}
+
+export interface plugins_unimi_tools_RunInput {
+  "id": string;
+  "command": string;
+}
+
+export interface plugins_unimi_tools_WaitInput {
+  "id": string;
+  "work": string;
+  "timeout"?: number;
+}
+
+export interface plugins_unimi_tools_WorkInput {
+  "id": string;
+  "work": string;
 }

@@ -136,3 +136,65 @@ func TestImportRejectsTruncatedCorruptedAndSymlinkStreams(t *testing.T) {
 		t.Fatalf("failed import left published/staging data: %v %v", entries, err)
 	}
 }
+
+func TestImportLargeFileAndFailedRead(t *testing.T) {
+	dir := t.TempDir()
+	const size = 64<<20 + 123
+	f, err := os.Create(filepath.Join(dir, "large.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("end"), size-3); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	parent := t.TempDir()
+	target := Target{Distribution: "Ubuntu", Home: "/home/me/.unimi", Unimi: DefaultUnimiPath}
+	run := func(ctx context.Context, in io.Reader, out, _ io.Writer, args ...string) error {
+		if args[0] == "--list" {
+			_, err := io.WriteString(out, "Ubuntu\n")
+			return err
+		}
+		r, err := receiveInStore(ctx, parent, in)
+		if err != nil {
+			return err
+		}
+		r.Workspace = target.Home + "/" + importsName + "/" + r.ID + "/workspace"
+		body, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(windowsText(string(body), true))
+		return err
+	}
+	r, err := Import(t.Context(), run, target, os.DirFS(dir), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.Open(filepath.Join(parent, r.ID, "workspace", "large.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	var tail [4]byte
+	if n, err := body.ReadAt(tail[:], size-3); n != 3 || err != io.EOF || string(tail[:n]) != "end" {
+		t.Fatalf("large file tail: %q, %v", tail, err)
+	}
+	if _, err := Import(t.Context(), run, target, deniedSource{os.DirFS(dir)}, io.Discard); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("source access error lost: %v", err)
+	}
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 1 || entries[0].Name() != r.ID {
+		t.Fatalf("incomplete import published: %v, %v", entries, err)
+	}
+}
+
+type deniedSource struct{ fs.FS }
+
+func (s deniedSource) Open(name string) (fs.File, error) {
+	if name == "large.bin" {
+		return nil, fs.ErrPermission
+	}
+	return s.FS.Open(name)
+}

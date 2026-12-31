@@ -23,6 +23,7 @@ type Module struct {
 	root     *os.Root
 	rootPath string
 	writeMu  sync.Mutex
+	incoming *incomingTransfer
 	closeMu  sync.Mutex
 	closed   bool
 	replica  *replicaSlot
@@ -58,11 +59,11 @@ func (*Module) Manifest() manifest.Manifest {
 	return manifest.Manifest{
 		ID: "files", Version: "0.1.0", Contract: manifest.ContractMajor, Kind: manifest.Builtin, Category: manifest.CategoryStorage, Tier: manifest.TierL2,
 		Provides:   map[string]manifest.Provision{source.Role: {Version: source.Version}, replica.Role: {Version: replica.Version, Multi: true}},
-		Operations: []string{"fs.stat", "fs.list", "fs.read", "fs.read_batch", "fs.search", "fs.write"},
+		Operations: []string{"fs.stat", "fs.list", "fs.read", "fs.read_batch", "fs.search", "fs.write", "fs.edit", "fs.excerpt", "fs.transfer_read", "fs.transfer_write"},
 	}
 }
 
-// Provision 注册 source.access 与阶段 B 的五个同步文件操作。
+// Provision 注册 source.access 与同步文件操作。
 func (m *Module) Provision(ctx context.Context, h host.Host) error {
 	if err := contextError(ctx); err != nil {
 		return err
@@ -83,6 +84,16 @@ func (m *Module) Provision(ctx context.Context, h host.Host) error {
 		{Name: "fs.read_batch", Summary: "批量读取根目录内的 UTF-8 文本", Risk: op.RiskRead, Mode: op.ModeSync, Idempotency: op.IdemNatural, Visibility: op.VisAlways, Input: ReadBatchInput{}, Output: ReadBatchOutput{}, Handler: m.handleReadBatch},
 		{Name: "fs.search", Summary: "在根目录内搜索 UTF-8 文本", Risk: op.RiskRead, Mode: op.ModeSync, Idempotency: op.IdemNatural, Visibility: op.VisAlways, Input: SearchInput{}, Output: SearchOutput{}, Handler: m.handleSearch},
 		{Name: "fs.write", Summary: "按当前 revision 写入 UTF-8 文本", Risk: op.RiskWrite, Mode: op.ModeSync, Idempotency: op.IdemNone, Visibility: op.VisAlways, Input: WriteInput{}, Output: source.Info{}, Handler: m.handleWrite},
+		{Name: "fs.edit", Summary: "按工作区文件版本替换唯一匹配的原文", Risk: op.RiskWrite, Mode: op.ModeSync, Idempotency: op.IdemNone, Visibility: op.VisSearch, Input: EditInput{}, Output: source.Info{}, Handler: m.handleEdit},
+		{Name: "fs.excerpt", Summary: "按行读取工作区文件片段，最多 16 KiB", Risk: op.RiskRead, Mode: op.ModeSync, Idempotency: op.IdemNatural, Visibility: op.VisSearch, Input: ExcerptInput{}, Output: ExcerptOutput{}, Handler: m.handleExcerpt},
+		{Name: "fs.transfer_read", Summary: "按源文件版本读取二进制分块", Risk: op.RiskRead, Mode: op.ModeSync, Idempotency: op.IdemNatural, Visibility: op.VisSearch, Input: TransferReadInput{}, Output: TransferBlock{}, Handler: m.handleTransferRead},
+		{Name: "fs.transfer_write", Summary: "按目标版本接收二进制分块并在收齐后替换", Risk: op.RiskWrite, Mode: op.ModeSync, Idempotency: op.IdemNone, Visibility: op.VisSearch, Input: TransferWriteInput{}, Output: TransferReceipt{}, Handler: func(ctx context.Context, args any, _ host.WorkHandle) (any, error) {
+			caller, err := h.Caller(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return m.receiveBlock(ctx, caller, args.(TransferWriteInput))
+		}},
 	}
 	for _, def := range defs {
 		if err := h.RegisterOp(def); err != nil {
@@ -117,6 +128,9 @@ func (m *Module) Close(context.Context) error {
 		return nil
 	}
 	m.closed = true
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	m.discardTransfer()
 	if err := m.root.Close(); err != nil {
 		return fileError(context.Background(), err, errs.SideEffectNone)
 	}

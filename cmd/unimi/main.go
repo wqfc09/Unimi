@@ -28,7 +28,8 @@ func main() {
 
 func command() *cobra.Command {
 	var home, node, key, workspace, peerListen, clientListen, mcpListen, target string
-	var peerRoutes []string
+	var peerRoutes, sshFrom, sshTo []string
+	var terminalConfig, restoreConfig string
 	var demo bool
 	root := &cobra.Command{Use: "unimi", Short: "Unimi 本机开发运行入口", Version: "0.1.0-alpha-dev", SilenceUsage: true, SilenceErrors: true, TraverseChildren: true}
 	root.PersistentFlags().StringVar(&home, "home", "", "明确指定本次运行的Home")
@@ -47,10 +48,14 @@ func command() *cobra.Command {
 			}
 			routes[peer] = address
 		}
-		return app.ServeWithOptions(cmd.Context(), home, node, workspace, demo, app.ServeOptions{PeerListen: peerListen, PeerRoutes: routes, ClientListen: clientListen, MCPListen: mcpListen})
+		return app.ServeWithOptions(cmd.Context(), home, node, workspace, demo, app.ServeOptions{SSHFrom: sshFrom, SSHTo: sshTo, RestoreConfig: restoreConfig, TerminalConfig: terminalConfig, PeerListen: peerListen, PeerRoutes: routes, ClientListen: clientListen, MCPListen: mcpListen})
 	}}
 	serve.Flags().StringVar(&node, "node", "", "本节点标识；省略时读取配置，新Home默认node_local")
 	serve.Flags().StringVar(&workspace, "workspace", "", "为本机文件与命令插件显式指定根目录（无Agent沙箱）")
+	serve.Flags().StringVar(&restoreConfig, "restore-config", "", "允许其他节点请求恢复的 TOML 授权配置，默认关闭")
+	serve.Flags().StringVar(&terminalConfig, "terminal-config", "", "显式启用个人终端的 TOML 配置文件，默认关闭")
+	serve.Flags().StringArrayVar(&sshFrom, "ssh-from", nil, "允许指定节点经节点通道连接本机 run/unimissh.sock，可重复")
+	serve.Flags().StringArrayVar(&sshTo, "ssh-to", nil, "为指定节点开放本机同用户 run/ssh-node_名称.sock，可重复")
 	serve.Flags().StringVar(&peerListen, "peer-listen", "", "临时覆盖[listen].peer（节点面，TLS配对与节点通道），例如127.0.0.1:17420")
 	serve.Flags().StringArrayVar(&peerRoutes, "peer", nil, "临时覆盖[[peers]]：node=wss://host:port/node；可重复，不持久化")
 	serve.Flags().StringVar(&clientListen, "client-listen", "", "临时覆盖[listen].client（客户端面：前端、/api、/mcp、OAuth），仅回环，例如127.0.0.1:17430")

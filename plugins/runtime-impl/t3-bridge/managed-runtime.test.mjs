@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -384,4 +385,52 @@ try { await fetch("https://model-fake.invalid/v1"); } catch { console.log("https
     "HTTP http://model-fake.invalid/v1",
     "CONNECT model-fake.invalid:443",
   ]);
+});
+
+test("private Pi skills load offline without project skills or global configuration", {
+  skip: process.env.UNIMI_TEST_PI !== "1", timeout: 20000,
+}, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "unimi-skills-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { configuration, environment } = await makeConfiguration({
+    AdapterDriver: { defaultConfig: () => ({}) },
+    contracts: { ProviderInstanceId: { make: (id) => id } },
+  }, root);
+  await cp(path.resolve(here, "../../runtime-agent-env/skills"), path.join(root, "skills"), { recursive: true });
+  const cwd = path.join(root, "work");
+  for (const base of [path.join(cwd, ".pi"), path.join(root, ".agents")]) {
+    const dir = path.join(base, "skills", "ignored");
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "SKILL.md"), "---\nname: ignored\ndescription: untrusted\n---\n");
+  }
+  const [flags, skillPath] = configuration.config.launchArgs.split(" --skill ");
+  assert.doesNotMatch(flags, /--(?:no-tools|no-builtin-tools|exclude-tools)/);
+  const pi = spawn("pi", ["--mode", "rpc", "--offline", "--no-session", ...flags.split(" "), "--skill", JSON.parse(skillPath)], {
+    cwd, env: {
+      HOME: root, PATH: process.env.PATH, PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
+      PI_CODING_AGENT_DIR: environment.PI_CODING_AGENT_DIR,
+      PI_CODING_AGENT_SESSION_DIR: environment.PI_CODING_AGENT_SESSION_DIR,
+    },
+  });
+  t.after(() => { if (pi.exitCode === null) pi.kill(); });
+  const done = once(pi, "close");
+  let commands, stderr = "";
+  pi.stderr.on("data", (b) => { stderr += b; });
+  const lines = createInterface({ input: pi.stdout });
+  pi.stdin.write('{"type":"get_commands"}\n');
+  for await (const line of lines) {
+    const event = JSON.parse(line);
+    if (event.command === "get_commands") {
+      commands = event.data.commands;
+      pi.stdin.write('{"type":"bash","command":"printf native-ok > result.txt"}\n');
+    } else if (event.command === "bash") {
+      assert.equal(event.success, true, event.error);
+      pi.stdin.end();
+    }
+  }
+  const [code] = await done;
+  assert.equal(code, 0, stderr);
+  assert.deepEqual(commands.filter((c) => c.source === "skill").map((c) => c.name).sort(),
+    ["skill:unimi-checkpoint", "skill:unimi-run"]);
+  assert.equal(await readFile(path.join(cwd, "result.txt"), "utf8"), "native-ok");
 });

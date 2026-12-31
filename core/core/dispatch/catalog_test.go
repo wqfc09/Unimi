@@ -30,7 +30,13 @@ func TestCatalogUsesCurrentIdentityAndLoadedOperations(t *testing.T) {
 	if err := d.Publish("core", d.CatalogDefinitions(), nil); err != nil {
 		t.Fatal(err)
 	}
-	readOnly := authz.WithPrincipal(owner, authz.Principal{ID: "prn_read", Access: authz.Access{ReadOnly: true}})
+	other := authz.WithPrincipal(owner, authz.Principal{ID: "prn_read", Access: authz.Access{ReadOnly: true}})
+	if result := d.Call(other, op.Request{Name: "tools.search", Args: json.RawMessage(`{"query":"example"}`)}); result.Err == nil || result.Err.Code != errs.PermissionDenied || result.Data != nil {
+		t.Fatalf("ungranted principal could discover tools: %+v", result)
+	}
+	p := authz.Identity(owner)
+	p.Access.ReadOnly = true
+	readOnly := authz.WithPrincipal(owner, p)
 	for _, caller := range []struct {
 		ctx   context.Context
 		count int

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wqfc09/unimi/core/contract/errs"
@@ -28,6 +29,7 @@ type Handle struct {
 	mu           sync.Mutex
 	err          error
 	lastProgress time.Time
+	version      atomic.Int64
 }
 
 var _ host.WorkHandle = (*Handle)(nil)
@@ -40,6 +42,15 @@ func (h *Handle) Cancelled() <-chan struct{} { return h.cancelled }
 func (h *Handle) requestCancel()             { h.once.Do(func() { close(h.cancelled); h.cancel() }) }
 func (h *Handle) failure() error             { h.mu.Lock(); defer h.mu.Unlock(); return h.err }
 
+// 持久计划的执行权随认领版本推进。取消请求只禁止新步骤，允许当前执行者收尾。
+func (h *Handle) checkVersion(r host.WorkRecord) error {
+	v := h.version.Load()
+	if v == 0 || r.Version == v || (State(r.State) == CancelRequested && r.Version == v+1) {
+		return nil
+	}
+	return errs.New(errs.Conflict, "work_fenced", "任务已由新一代执行者接管")
+}
+
 // Stage 更新阶段与进度；数据库每次保存，进度事件每秒最多一条。
 func (h *Handle) Stage(name string, progress *host.Progress) {
 	h.mu.Lock()
@@ -50,10 +61,14 @@ func (h *Handle) Stage(name string, progress *host.Progress) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), 5*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
+	var nextVersion int64
 	emit := now.Sub(h.lastProgress) >= time.Second
 	err := h.manager.store.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		record, err := get(ctx, tx, h.id)
 		if err != nil {
+			return err
+		}
+		if err := h.checkVersion(record); err != nil {
 			return err
 		}
 		if terminal(State(record.State)) || State(record.State) == Unknown {
@@ -68,6 +83,7 @@ func (h *Handle) Stage(name string, progress *host.Progress) {
 		if err = store.CheckVersion(res, err); err != nil {
 			return err
 		}
+		nextVersion = record.Version + 1
 		if !emit {
 			return nil
 		}
@@ -84,8 +100,13 @@ func (h *Handle) Stage(name string, progress *host.Progress) {
 		h.err = err
 		h.cancel()
 		obs.Log(h.ctx).ErrorContext(h.ctx, "work.stage_failed", "work", h.id, "error", err)
-	} else if emit {
-		h.lastProgress = now
+	} else {
+		if h.version.Load() != 0 {
+			h.version.Store(nextVersion)
+		}
+		if emit {
+			h.lastProgress = now
+		}
 	}
 }
 
@@ -94,10 +115,11 @@ func (h *Handle) Intent(kind string, data any) (host.AttemptID, error) {
 	if err := h.failure(); err != nil {
 		return "", err
 	}
-	return h.manager.intent(h.ctx, h.id, kind, data)
+	return h.manager.intent(h.ctx, h, kind, data)
 }
 
-func (m *Manager) intent(ctx context.Context, id ids.WorkID, kind string, data any) (host.AttemptID, error) {
+func (m *Manager) intent(ctx context.Context, h *Handle, kind string, data any) (host.AttemptID, error) {
+	id := h.id
 	if kind == "" {
 		return "", errs.New(errs.InvalidInput, "attempt_kind_required", "副作用尝试需要种类")
 	}
@@ -109,6 +131,9 @@ func (m *Manager) intent(ctx context.Context, id ids.WorkID, kind string, data a
 	err = m.store.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		record, err := get(ctx, tx, id)
 		if err != nil {
+			return err
+		}
+		if err := h.checkVersion(record); err != nil {
 			return err
 		}
 		if State(record.State) != Running {
@@ -124,15 +149,24 @@ func (m *Manager) intent(ctx context.Context, id ids.WorkID, kind string, data a
 func (h *Handle) Outcome(attempt host.AttemptID, data any, callErr error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), 5*time.Second)
 	defer cancel()
-	return h.manager.Outcome(ctx, h.id, attempt, data, callErr)
+	return h.manager.outcome(ctx, h.id, attempt, data, callErr, h)
 }
 
 // Outcome 供执行器或明确的重启对账实现回报副作用真实结果。
 func (m *Manager) Outcome(ctx context.Context, id ids.WorkID, attempt host.AttemptID, data any, callErr error) error {
+	return m.outcome(ctx, id, attempt, data, callErr, nil)
+}
+
+func (m *Manager) outcome(ctx context.Context, id ids.WorkID, attempt host.AttemptID, data any, callErr error, h *Handle) error {
 	return m.store.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		record, err := get(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		if h != nil {
+			if err := h.checkVersion(record); err != nil {
+				return err
+			}
 		}
 		if terminal(State(record.State)) {
 			return errs.New(errs.Precondition, "work_already_terminal", "任务已经终结")

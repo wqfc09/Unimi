@@ -89,6 +89,12 @@ func TestLocalAuthenticatorPreservesClientAndRefreshesAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := NewLocalAuthenticator(ctx, state, "node_auth"); err == nil {
+		t.Fatal("existing client bypassed ambiguous ownership")
+	}
+	if _, err := state.DB().ExecContext(ctx, `UPDATE authz_principal SET is_owner=0 WHERE id=?`, second); err != nil {
+		t.Fatal(err)
+	}
 	authenticator, err = NewLocalAuthenticator(ctx, state, "node_auth")
 	if err != nil {
 		t.Fatal(err)
@@ -97,14 +103,11 @@ func TestLocalAuthenticatorPreservesClientAndRefreshesAccess(t *testing.T) {
 	if err != nil || afterRestart != original {
 		t.Fatalf("restart changed existing binding: %+v %v", afterRestart, err)
 	}
-	if _, err := state.DB().ExecContext(ctx, `UPDATE authz_principal SET is_owner=0 WHERE id=?`, original.ID); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := state.DB().ExecContext(ctx, `UPDATE authz_client SET run_profile='read_only' WHERE id=?`, original.Client); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := authenticator.Authenticate(request)
-	if err != nil || updated.ID != original.ID || updated.Client != original.Client || updated.Access.Owner || !updated.Access.ReadOnly {
+	if err != nil || updated.ID != original.ID || updated.Client != original.Client || !updated.Access.Owner || !updated.Access.ReadOnly {
 		t.Fatalf("cached or incorrect access: %+v %v", updated, err)
 	}
 	if _, err := state.DB().ExecContext(ctx, `UPDATE authz_client SET revoked_at=1 WHERE id=?`, original.Client); err != nil {
@@ -115,6 +118,15 @@ func TestLocalAuthenticatorPreservesClientAndRefreshesAccess(t *testing.T) {
 	}
 	if _, err := NewLocalAuthenticator(ctx, state, "node_auth"); err == nil {
 		t.Fatal("revoked client revived on startup")
+	}
+	if _, err := state.DB().ExecContext(ctx, `UPDATE authz_principal SET is_owner=0 WHERE id=?`, original.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.DB().ExecContext(ctx, `UPDATE authz_client SET revoked_at=NULL WHERE id=?`, original.Client); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authenticator.Authenticate(request); err == nil {
+		t.Fatal("demoted local client authenticated without a grant")
 	}
 	var clients int
 	if err := state.DB().QueryRowContext(ctx, `SELECT count(*) FROM authz_client`).Scan(&clients); err != nil || clients != 1 {

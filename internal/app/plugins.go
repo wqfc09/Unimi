@@ -23,11 +23,13 @@ import (
 	"github.com/wqfc09/unimi/plugins/agent"
 	"github.com/wqfc09/unimi/plugins/collaboration-collab"
 	computeruse "github.com/wqfc09/unimi/plugins/computer-use"
+	"github.com/wqfc09/unimi/plugins/development"
 	execplugin "github.com/wqfc09/unimi/plugins/execution-exec"
 	"github.com/wqfc09/unimi/plugins/filesystem-files"
 	"github.com/wqfc09/unimi/plugins/identity-keynode"
 	"github.com/wqfc09/unimi/plugins/model-magpie"
 	agentenv "github.com/wqfc09/unimi/plugins/runtime-agent-env"
+	"github.com/wqfc09/unimi/plugins/runtime-agent-env/cloud"
 	"github.com/wqfc09/unimi/plugins/sandbox"
 	"github.com/wqfc09/unimi/plugins/storage-restic"
 	"github.com/wqfc09/unimi/plugins/testing-echo"
@@ -39,6 +41,8 @@ func availablePluginManifests() map[string]manifest.Manifest {
 	magpieManifest := (&magpie.Module{}).Manifest()
 	magpieManifest.SecretRefs = nil
 	return map[string]manifest.Manifest{
+		cloud.ID:         (&cloud.Module{}).Manifest(),
+		development.ID:   (&development.Module{}).Manifest(),
 		"files":          (&files.Module{}).Manifest(),
 		computeruse.ID:   (&computeruse.Module{}).Manifest(),
 		"exec":           (&execplugin.Module{}).Manifest(),
@@ -79,6 +83,20 @@ func validateParameterSelection(values config.Values, enabled []string, paramete
 	for _, id := range enabled {
 		required := false
 		switch id {
+		case cloud.ID:
+			required = parameters.cloud != nil
+			if required {
+				for _, b := range parameters.cloud.Bindings {
+					if b.Node == values.Node.ID || parameters.development != nil && parameters.development.Client == b.Client {
+						return errs.New(errs.InvalidInput, "cloud_binding_conflict", "云端环境需要独立的远程节点，客户端不能同时绑定待审开发插件")
+					}
+				}
+			}
+		case development.ID:
+			required = parameters.development != nil
+			if required && parameters.development.Node == values.Node.ID {
+				return errs.New(errs.InvalidInput, "development_remote_required", "开发插件只连接另一个节点")
+			}
 		case computeruse.ID:
 			required = len(parameters.desktopApps) > 0
 		case "keynode":
@@ -279,6 +297,10 @@ func buildPlugins(ctx context.Context, values config.Values, home, node, workspa
 		switch id {
 		case computeruse.ID:
 			module, err = computeruse.New(computeruse.Config{AllowedApps: parameters.desktopApps, Authorize: authorizeDesktop})
+		case cloud.ID:
+			module = &cloud.Module{Config: *parameters.cloud, Caller: cloudCaller}
+		case development.ID:
+			module = &development.Module{Config: *parameters.development}
 		case "files":
 			module, err = files.New(workspace)
 		case "exec":
@@ -306,6 +328,11 @@ func buildPlugins(ctx context.Context, values config.Values, home, node, workspa
 		case "keynode-client":
 			remote := *parameters.keynodeClient
 			module, err = keynode.NewRemote(func(ctx context.Context, principal, ref string) ([]byte, error) {
+				for _, route := range values.Peers {
+					if route.Node == remote.primaryNode && route.ProxyOnly {
+						return nil, errs.New(errs.Unavailable, "secret_direct_forbidden", "目标仅允许代理，独立取秘需要直连")
+					}
+				}
 				if state == nil {
 					return nil, errs.New(errs.Unavailable, "remote_secret_state_unavailable", "本机节点身份存储不可用")
 				}

@@ -8,11 +8,11 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/wqfc09/unimi/core/contract/envelope"
 	"github.com/wqfc09/unimi/core/contract/errs"
@@ -38,6 +38,8 @@ var ErrEventNoAck = errors.New("event was not applied; no acknowledgement")
 // Channels 属于一个Core进程，复用握手重放窗口及十分钟消息去重窗口。
 // event/ack 与 sync 请求沿用同一字节信封；事件语义由 SetEventHandler 接入 Core。
 type Channels struct {
+	sshEnabled bool
+	sshAccept  func(context.Context, string) (net.Conn, error)
 	state      *store.Store
 	handshakes *Handshakes
 	dispatch   ChannelDispatch
@@ -213,6 +215,9 @@ func (m *Channels) refreshFeaturesLocked() {
 	if m.sync {
 		features = append(features, "sync")
 	}
+	if m.sshEnabled {
+		features = append(features, sshFeature)
+	}
 	if m.transfer != nil {
 		features = append(features, "transfer")
 	}
@@ -290,14 +295,19 @@ func (m *Channels) Handler(onConnect func(*Channel)) http.Handler {
 			return
 		}
 		// 请求ctx在HTTP Handler返回时会取消，升级后的连接拥有独立生命周期。
-		channel := m.newChannel(context.WithoutCancel(r.Context()), conn, session)
+		local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+		socket := SocketPath{Remote: r.RemoteAddr}
+		if local != nil {
+			socket.Local = local.String()
+		}
+		channel := m.newChannel(context.WithoutCancel(r.Context()), conn, session, socket)
 		onConnect(channel)
 	})
 }
 
 // Dial connects to a wss address and binds the channel lifetime to ctx.
 func (m *Channels) Dial(ctx context.Context, address, node string) (*Channel, error) {
-	return m.dial(ctx, ctx, address, node, transportrole.Properties{})
+	return m.DialWithLifetime(ctx, ctx, address, node)
 }
 
 // DialWithRoute applies the Core-selected route's transport properties. A
@@ -305,18 +315,32 @@ func (m *Channels) Dial(ctx context.Context, address, node string) (*Channel, er
 // pinning is intentionally skipped and the signed node handshake remains the
 // authority. Direct routes retain the existing certificate pin.
 func (m *Channels) DialWithRoute(ctx context.Context, address, node string, properties transportrole.Properties) (*Channel, error) {
-	return m.dial(ctx, ctx, address, node, properties)
+	return m.connect(ctx, ctx, address, node, properties, nil, address, nil)
 }
 
 // DialWithLifetime bounds the handshake separately from the resulting channel.
 // Scheduler probes use this so a short per-peer timeout cannot cancel a healthy
 // connection that should be reused across cycles.
 func (m *Channels) DialWithLifetime(connectCtx, lifetimeCtx context.Context, address, node string) (*Channel, error) {
-	return m.dial(connectCtx, lifetimeCtx, address, node, transportrole.Properties{})
+	return m.DialVia(connectCtx, lifetimeCtx, address, node, nil)
 }
 
-// dial performs a handshake with connectCtx and binds the resulting channel to lifetimeCtx.
-func (m *Channels) dial(connectCtx, lifetimeCtx context.Context, address, node string, properties transportrole.Properties) (*Channel, error) {
+// DialVia 使用配置中已校验的显式代理，节点仍需通过 TLS 公钥和签名双重校验。
+func (m *Channels) DialVia(connectCtx, lifetimeCtx context.Context, address, node string, proxy *url.URL) (*Channel, error) {
+	return m.DialEndpoint(connectCtx, lifetimeCtx, address, node, proxy, address, nil)
+}
+
+// SocketPath 记录已握手的实际套接字。经代理时 Remote 是代理地址。
+type SocketPath struct{ Route, Local, Remote string }
+
+func (c *Channel) SocketPath() SocketPath { return c.socket }
+
+// DialEndpoint 在地址解析完成后保留原始配置的线路，并可绑定 LAN 网卡。
+func (m *Channels) DialEndpoint(connectCtx, lifetimeCtx context.Context, address, node string, proxy *url.URL, route string, dialer *net.Dialer) (*Channel, error) {
+	return m.connect(connectCtx, lifetimeCtx, address, node, transportrole.Properties{}, proxy, route, dialer)
+}
+
+func (m *Channels) connect(connectCtx, lifetimeCtx context.Context, address, node string, properties transportrole.Properties, proxy *url.URL, route string, dialer *net.Dialer) (*Channel, error) {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "wss" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errs.New(errs.InvalidInput, "channel_address_invalid", "节点通道需要无用户信息、查询串和片段的wss地址")
@@ -328,7 +352,16 @@ func (m *Channels) dial(connectCtx, lifetimeCtx context.Context, address, node s
 			return nil, err
 		}
 	}
-	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, TLSClientConfig: &tls.Config{
+	transport := nodeTransport(proxy)
+	if dialer != nil {
+		transport.DialContext = dialer.DialContext
+	}
+	socket := SocketPath{Route: route}
+	connectCtx = httptrace.WithClientTrace(connectCtx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		socket.Local = info.Conn.LocalAddr().String()
+		socket.Remote = info.Conn.RemoteAddr().String()
+	}})
+	transport.TLSClientConfig = &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		// 固定节点公钥替代公共CA与主机名认证，TLS仍验证私钥持有证明。
 		InsecureSkipVerify: true,
@@ -343,7 +376,7 @@ func (m *Channels) dial(connectCtx, lifetimeCtx context.Context, address, node s
 			}
 			return errs.New(errs.PermissionDenied, "node_tls_pin_mismatch", "TLS节点公钥与信任记录不匹配")
 		},
-	}}
+	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	setup, cancel := context.WithTimeout(connectCtx, handshakeTTL)
@@ -352,6 +385,10 @@ func (m *Channels) dial(connectCtx, lifetimeCtx context.Context, address, node s
 	if err != nil {
 		if response != nil && response.Body != nil {
 			_ = response.Body.Close()
+		}
+		var pin *errs.Error
+		if errors.As(err, &pin) && pin.Reason == "node_tls_pin_mismatch" {
+			return nil, pin
 		}
 		return nil, errs.New(errs.Unavailable, "channel_connect_failed", "节点TLS WebSocket连接失败")
 	}
@@ -376,5 +413,5 @@ func (m *Channels) dial(connectCtx, lifetimeCtx context.Context, address, node s
 		_ = conn.CloseNow()
 		return nil, err
 	}
-	return m.newChannel(lifetimeCtx, conn, session), nil
+	return m.newChannel(lifetimeCtx, conn, session, socket), nil
 }

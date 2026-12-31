@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -46,13 +48,19 @@ func Join(ctx context.Context, home, node, code string) (_ peer.Receipt, retErr 
 	}
 	values := config.Bootstrap{Node: config.Node{ID: node, Profile: "minimal", Listen: "unix"}, Retention: config.DefaultRetention()}
 	candidate, err := config.Load(filepath.Join(home, "config.toml"))
-	if err == nil {
+	hasConfig := err == nil
+	if hasConfig {
 		values = candidate.Values()
 		if node != "" && node != values.Node.ID {
 			return peer.Receipt{}, errs.New(errs.Conflict, "node_identity_conflict", "该Home已有不同节点身份")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return peer.Receipt{}, err
+	}
+	if hasConfig {
+		if err := checkPairingRoute(invitation, values.Peers); err != nil {
+			return peer.Receipt{}, err
+		}
 	}
 	stored, found, err := config.StoredIdentity(ctx, filepath.Join(home, "state", "unimi.db"))
 	if err != nil {
@@ -91,6 +99,11 @@ func Join(ctx context.Context, home, node, code string) (_ peer.Receipt, retErr 
 	}
 	if configuration.Snapshot().Node.ID != node {
 		return peer.Receipt{}, errs.New(errs.Conflict, "node_identity_conflict", "该Home已有不同节点身份")
+	}
+	if !hasConfig {
+		if err := checkPairingRoute(invitation, configuration.Snapshot().Peers); err != nil {
+			return peer.Receipt{}, err
+		}
 	}
 	if _, err := resource.New(ctx, state, home, node, configuration.Snapshot().Node.Profile, "", nil); err != nil {
 		return peer.Receipt{}, err
@@ -162,4 +175,20 @@ func Join(ctx context.Context, home, node, code string) (_ peer.Receipt, retErr 
 		return manager.Confirm(ctx, invitation, claim, receipt)
 	})
 	return receipt, err
+}
+
+// 邀请中只有主机和公钥指纹，尚无可信节点编号。按显式配置的主机核对。
+func checkPairingRoute(invitation peer.Invitation, routes []config.PeerRoute) error {
+	endpoint, _ := url.Parse(invitation.Address())
+	for _, route := range routes {
+		if !route.ProxyOnly {
+			continue
+		}
+		target, _ := url.Parse(route.URL)
+		if strings.EqualFold(strings.TrimSuffix(endpoint.Hostname(), "."), strings.TrimSuffix(target.Hostname(), ".")) {
+			return errs.New(errs.Unavailable, "pairing_direct_forbidden", "该主机仅允许代理，配对需要获准的独立入口")
+		}
+	}
+
+	return nil
 }

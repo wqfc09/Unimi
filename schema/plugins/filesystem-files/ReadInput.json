@@ -51,6 +51,10 @@
         "object",
         "null"
       ]
+    },
+    "workspace": {
+      "description": "指定已登记工作区时，路径相对于该根",
+      "type": "string"
     }
   },
   "required": [

@@ -104,6 +104,17 @@ func TestComposeBuildsAndReusesScopedPiEnvironment(t *testing.T) {
 	if first.Paths[0].Mode != agentenv.PathReadWrite || first.Home == "" {
 		t.Fatal("Pi config and private Home were not declared as writable paths")
 	}
+	skillDir := filepath.Join(filepath.Dir(configDir), "skills")
+	if strings.Join(threadSpec.Skills, ",") != "unimi-run,unimi-checkpoint" || first.Paths[1].Mode != agentenv.PathReadOnly || first.Paths[1].Path != skillDir {
+		t.Fatal("线程没有独立只读技能目录")
+	}
+	for _, id := range threadSpec.Skills {
+		file := filepath.Join(skillDir, id, "SKILL.md")
+		data, err := os.ReadFile(file)
+		if err != nil || !strings.HasPrefix(string(data), "---\nname: "+id+"\n") || strings.Contains(string(data), modelToken) || strings.Contains(string(data), mcpToken) {
+			t.Fatalf("技能 %s 内容或来源不符: %v", id, err)
+		}
+	}
 	contents, err := os.ReadFile(filepath.Join(configDir, "models.json"))
 	if err != nil || string(contents) != modelFile {
 		t.Fatal("Pi model config was not materialized", err)
@@ -372,5 +383,24 @@ func TestRecoverLeasesAfterCoreRestartRevokesAndRemovesMetadata(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(runRoot, run)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("recovered lease directory remains: %v", err)
+	}
+}
+
+func TestProbePathsReadyForSandbox(t *testing.T) {
+	root := t.TempDir()
+	spec, cleanup, err := PrepareProbeEnvironment(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range spec.Paths {
+		if info, err := os.Stat(path.Path); err != nil || !info.IsDir() {
+			t.Fatalf("沙箱预检挂载目录缺失 %q: %v", path.Path, err)
+		}
+	}
+	if err := cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatal("预检技能和配置目录未清理", err)
 	}
 }

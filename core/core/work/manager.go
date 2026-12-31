@@ -24,6 +24,8 @@ type Spec struct {
 	Name, Plugin, Principal, Workspace, ProviderRef string
 	ConfigVersion                                   int64
 	IdempotencyKey                                  string
+	// Plan 只写入独立计划表，不能进入通用任务记录。
+	Plan json.RawMessage `json:"-"`
 	// OnDone 在最终结果持久化后调用，适合写入操作结束索引。
 	OnDone func(context.Context, op.Result) error
 	// OnReplay 在幂等仲裁后、读取原任务缓存前验证持久归属。
@@ -79,6 +81,11 @@ func (m *Manager) start(ctx context.Context, spec Spec, handler op.Handler, args
 		if _, err := tx.ExecContext(ctx, `INSERT INTO work(id,op,name,plugin,provider_ref,config_version,principal,workspace,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, spec.Op, spec.Name, spec.Plugin, spec.ProviderRef, spec.ConfigVersion, spec.Principal, spec.Workspace, Accepted, now.UnixMilli(), now.UnixMilli()); err != nil {
 			return err
 		}
+		if len(spec.Plan) != 0 {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO work_plan(work,plan) VALUES(?,?)`, id, string(spec.Plan)); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE op_log SET work=? WHERE id=?`, id, spec.Op); err != nil {
 			return err
 		}
@@ -88,16 +95,25 @@ func (m *Manager) start(ctx context.Context, spec Spec, handler op.Handler, args
 		m.mu.Unlock()
 		return op.Result{Op: spec.Op, Err: errs.Normalize(err)}
 	}
-	execution, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	h := &Handle{manager: m, id: id, op: spec.Op, ctx: execution, cancel: cancel, cancelled: make(chan struct{})}
-	w := &worker{handle: h, done: make(chan struct{})}
-	m.workers[id] = w
+	m.launch(ctx, id, spec, handler, args, 1)
 	m.mu.Unlock()
-	go m.run(execution, w, spec, handler, args)
 	return op.Result{Op: spec.Op, Data: op.WorkResult{Work: id}}
 }
 
-func (m *Manager) run(ctx context.Context, w *worker, spec Spec, handler op.Handler, args any) {
+// launch 在持有管理器锁时登记并启动唯一执行者。
+func (m *Manager) launch(ctx context.Context, id ids.WorkID, spec Spec, handler op.Handler, args any, version int64) {
+	execution, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	h := &Handle{manager: m, id: id, op: spec.Op, ctx: execution, cancel: cancel, cancelled: make(chan struct{})}
+	resumed := version > 1
+	if resumed || len(spec.Plan) != 0 {
+		h.version.Store(version)
+	}
+	w := &worker{handle: h, done: make(chan struct{})}
+	m.workers[id] = w
+	go m.run(execution, w, spec, handler, args, resumed)
+}
+
+func (m *Manager) run(ctx context.Context, w *worker, spec Spec, handler op.Handler, args any, resumed bool) {
 	defer func() { w.handle.cancel(); m.mu.Lock(); delete(m.workers, w.handle.id); close(w.done); m.mu.Unlock() }()
 	var data any
 	var callErr error
@@ -108,12 +124,18 @@ func (m *Manager) run(ctx context.Context, w *worker, spec Spec, handler op.Hand
 		if err != nil {
 			return err
 		}
+		if err := w.handle.checkVersion(record); err != nil {
+			return err
+		}
 		if State(record.State) == CancelRequested {
 			return errs.New(errs.Cancelled, "cancelled_before_start", "任务在执行前已取消")
 		}
 		return m.update(ctx, tx, record, Running, nil)
 	})
 	if beginErr == nil {
+		if w.handle.version.Load() != 0 {
+			w.handle.version.Add(1)
+		}
 		func() {
 			defer func() {
 				if value := recover(); value != nil {
@@ -136,14 +158,14 @@ func (m *Manager) run(ctx context.Context, w *worker, spec Spec, handler op.Hand
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	result, persistErr := m.complete(finish, w.handle.id, data, callErr)
+	result, persistErr := m.complete(finish, w.handle.id, data, callErr, resumed, w.handle)
 	if persistErr != nil {
 		w.err = persistErr
 		result = op.Result{Op: spec.Op, Err: unknown("work_result_not_recorded")}
 		result.Err.Cause = persistErr
 		obs.Log(ctx).ErrorContext(ctx, "work.finish_failed", "work", w.handle.id, "error", persistErr)
 	}
-	if spec.OnDone != nil {
+	if spec.OnDone != nil && (persistErr == nil || errs.Normalize(persistErr).Reason != "work_fenced") {
 		if err := spec.OnDone(finish, result); err != nil {
 			w.err = errors.Join(w.err, err)
 			obs.Log(ctx).ErrorContext(ctx, "work.on_done_failed", "work", w.handle.id, "error", err)
@@ -276,16 +298,21 @@ func (m *Manager) update(ctx context.Context, tx *sql.Tx, record host.WorkRecord
 
 // Complete 写入已通过实际观察确认的最终结果，供对账实现调用。
 func (m *Manager) Complete(ctx context.Context, id ids.WorkID, data any, callErr error) error {
-	_, err := m.complete(ctx, id, data, callErr)
+	_, err := m.complete(ctx, id, data, callErr, false, nil)
 	return err
 }
 
-func (m *Manager) complete(ctx context.Context, id ids.WorkID, data any, callErr error) (op.Result, error) {
+func (m *Manager) complete(ctx context.Context, id ids.WorkID, data any, callErr error, resumed bool, h *Handle) (op.Result, error) {
 	var result op.Result
 	err := m.store.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		record, err := get(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		if h != nil {
+			if err := h.checkVersion(record); err != nil {
+				return err
+			}
 		}
 		if terminal(State(record.State)) {
 			return errs.New(errs.Conflict, "work_already_terminal", "长任务已经终结")
@@ -319,7 +346,13 @@ func (m *Manager) complete(ctx context.Context, id ids.WorkID, data any, callErr
 			res, err := tx.ExecContext(ctx, `UPDATE work SET result=?,code=?,reason=?,side_effect=?,updated_at=?,version=version+1 WHERE id=? AND version=?`, string(b), result.Err.Code, result.Err.Reason, result.Err.SideEffect, time.Now().UnixMilli(), id, record.Version)
 			return store.CheckVersion(res, err)
 		}
-		return m.update(ctx, tx, record, to, &result)
+		if err := m.update(ctx, tx, record, to, &result); err != nil {
+			return err
+		}
+		if resumed {
+			_, err = tx.ExecContext(ctx, `UPDATE op_log SET (ended_at,code,reason,side_effect)=(SELECT updated_at,code,reason,side_effect FROM work WHERE id=?) WHERE id=?`, id, record.Op)
+		}
+		return err
 	})
 	return result, err
 }

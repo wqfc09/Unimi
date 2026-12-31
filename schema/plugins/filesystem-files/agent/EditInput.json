@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "new": {
+      "type": "string"
+    },
+    "old": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "revision": {
+      "description": "读取文件时返回的版本",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "path",
+    "old",
+    "new",
+    "revision"
+  ],
+  "title": "plugins_filesystem_files_agent_EditInput",
+  "type": "object"
+}

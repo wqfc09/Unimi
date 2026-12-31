@@ -19,12 +19,64 @@ enabled = ["files", "exec"]
 # client     = "127.0.0.1:17430"            # 客户端面：前端、/api、/mcp、OAuth
 # public_url = "https://unimi.example.com"  # 经反代访问时的对外地址
 
-# 对端路线（取代 --peer）；当前只实现 direct。
+# 设备清单只作展示。当前网络由用户填写，省略表示未知。移动客户端无需监听或配对。
+# [topology]
+# default_server = "node_hk"
+# [[topology.devices]]
+# node = "node_hk"
+# role = "server"
+# home_site = "HK"
+# [[topology.devices]]
+# node = "node_local"
+# role = "worker"
+# home_site = "家庭"
+# current_network = "家庭 Wi-Fi"
+# [[topology.devices]]
+# node = "node_phone"
+# role = "client"
+# home_site = "手机"
+# mobile = true
+
+# 工作机主动接入固定节点。按需保持连接，重连时重新核验节点身份。
 # [[peers]]
 # node     = "node_nas"
 # route    = "direct"
 # url      = "wss://nas.example.com:17420/node"
 # priority = 10
+# traffic = ["control"]
+# keep_connected = true
+
+# 可选，仅作用于这一条 direct 线路。支持 http、socks5、socks5h，须指定端口且不能带凭据。
+# proxy = "socks5h://127.0.0.1:1080"
+# 仅代理要求回环 SOCKS5，禁用其他候选、同主机直连配对及该节点独立取秘。
+# proxy_only = true
+# traffic = ["control", "fetch"]
+#
+# traffic 省略时沿用原行为。为同一节点启用时，每条线路都要列出允许的类型。
+# control 用于目录、同步和状态，fetch 用于普通文件请求，bulk 用于快照、SSH 和未分类调用。
+# 以下示例中 node_laptop 只有 LAN 允许文件和批量数据，Mesh 与回连只允许控制。
+
+# LAN 优先，地址须为同网段私网地址或由系统解析的 .local 名称。
+# 组内按 priority 升序尝试，每条线路均需通过已配对节点握手。
+# [[peers]]
+# node = "node_laptop"
+# route = "lan"
+# url = "wss://office.local:17420/node"
+# priority = 1
+# traffic = ["control", "fetch", "bulk"]
+
+# 已加入 Mesh 并配置好系统路由后，使用对端的实际私网地址。
+# [[peers]]
+# node = "node_laptop"
+# route = "mesh"
+# url = "wss://100.96.1.20:17420/node"
+# priority = 10
+
+# 接收方显式允许复用该工作机的入站连接，另需配对和工作区委托。
+# [[peers]]
+# node     = "node_laptop"
+# route    = "reverse"
+# traffic = ["control"]
 
 [retention]
 log_info = "30d"
@@ -39,6 +91,7 @@ log_error = "180d"
 # [[mcp_clients]]
 # id = "chatgpt"
 # label = "ChatGPT"
+# 使用插件管理页给出的完整回调，可能是含 callback_id 的专用 URL。
 # redirect_uris = ["https://chatgpt.com/connector_platform_oauth_redirect"]
 # secret_sha256 = "<已登记客户端密钥的 64 位十六进制 SHA-256 摘要>"
 #
@@ -48,3 +101,9 @@ log_error = "180d"
 # allow_registration = true
 # 个人网页首次连接省略 redirect_uris，由节点管理员在授权页批准登记。
 # 已知完整回调时可指定精确名单，详见 handbook/client/gemini.md。
+
+# 在已配置的 [[plugin.cloud-env.bindings]] 内选择宿主，默认 generic。
+# ChatGPT 与 Dot 共用已连接的 OpenAI 插件时，选 adapter = "openai"。
+# 仅 gemini-app 已授权 CUA 且 listen.public_url 为 HTTPS 时可开启短期图片链接。
+# adapter = "gemini-app"
+# allow_links = true

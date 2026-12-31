@@ -42,9 +42,10 @@ type Config struct {
 
 // Store 是一个存放位置；各 Workspace 独立仓库，写操作在本实例内串行。
 type Store struct {
-	config  Config
-	secrets host.SecretReader
-	writeMu sync.Mutex
+	config    Config
+	secrets   host.SecretReader
+	writeMu   sync.Mutex
+	transfers transferCache
 }
 
 var pluginIDPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
@@ -185,7 +186,7 @@ func (s *Store) Provision(_ context.Context, h host.Host) error {
 func (*Store) Capabilities() []host.Capability {
 	return []host.Capability{{Name: snapshot.Role + "@" + snapshot.Version, Ready: true}}
 }
-func (*Store) Close(context.Context) error { return nil }
+func (s *Store) Close(context.Context) error { return s.transfers.clear(time.Time{}) }
 
 func (s *Store) repository(ws string) (Repository, error) {
 	repo, ok := s.config.Repositories[ws]

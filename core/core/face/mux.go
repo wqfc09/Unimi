@@ -34,6 +34,9 @@ func (m *Mux) Mount(pattern string, framing Framing, handler http.Handler) error
 	if err := Check(m.face, framing); err != nil {
 		return fmt.Errorf("mount %s: %w", pattern, err)
 	}
+	if framing == TerminalWS && pattern != "GET /api/workspaces/terminal/ws" {
+		return fmt.Errorf("个人终端仅允许专用路由")
+	}
 	if handler == nil {
 		return fmt.Errorf("mount %s: handler 为空", pattern)
 	}
@@ -71,7 +74,7 @@ func withFraming(face Name, framing Framing, handler http.Handler) http.Handler 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		controller := http.NewResponseController(w)
 		switch {
-		case framing == SSE || framing == WS:
+		case framing == SSE || framing == WS || framing == TerminalWS:
 			_ = controller.SetWriteDeadline(time.Time{})
 			_ = controller.SetReadDeadline(time.Time{})
 		case face == Client:

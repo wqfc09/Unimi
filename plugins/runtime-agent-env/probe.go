@@ -14,7 +14,8 @@ import (
 func PrepareProbeEnvironment(root string) (spec role.EnvSpec, cleanup func() error, err error) {
 	cleanup = func() error { return removeRunDirectory(root) }
 	configDir, sessions := filepath.Join(root, "pi"), filepath.Join(root, "sessions")
-	for _, path := range []string{configDir, sessions} {
+	spec.Home = filepath.Join(sessions, "home")
+	for _, path := range []string{configDir, sessions, spec.Home} {
 		if err = os.Mkdir(path, 0700); err != nil {
 			return spec, cleanup, err
 		}
@@ -27,8 +28,12 @@ func PrepareProbeEnvironment(root string) (spec role.EnvSpec, cleanup func() err
 	if err = writePiModelFile(configDir, data); err != nil {
 		return spec, cleanup, err
 	}
-	spec.Home = filepath.Join(sessions, "home")
-	spec.Paths = []role.PathSpec{{Path: configDir, Mode: role.PathReadWrite}, {Path: sessions, Mode: role.PathReadWrite}, {Path: spec.Home, Mode: role.PathReadWrite}}
+	skillDir, skills, err := installSkills(root)
+	if err != nil {
+		return spec, cleanup, err
+	}
+	spec.Skills = skills
+	spec.Paths = []role.PathSpec{{Path: configDir, Mode: role.PathReadWrite}, {Path: skillDir, Mode: role.PathReadOnly}, {Path: sessions, Mode: role.PathReadWrite}, {Path: spec.Home, Mode: role.PathReadWrite}}
 	spec.Driver = role.DriverConfig{Files: map[string]string{"models.json": string(data)}, Env: map[string]string{
 		"PI_CODING_AGENT_DIR": configDir, "PI_CODING_AGENT_SESSION_DIR": sessions,
 		"UNIMI_MODEL_PROVIDER": modelProvider, "UNIMI_MODEL_ID": defaultRoute,

@@ -15,6 +15,10 @@
       "description": "要写入的根目录内普通文件",
       "minLength": 1,
       "type": "string"
+    },
+    "workspace": {
+      "description": "指定已登记工作区时，路径相对于该根",
+      "type": "string"
     }
   },
   "required": [
